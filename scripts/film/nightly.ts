@@ -125,6 +125,42 @@ function claudeJson(prompt: string): unknown {
   return JSON.parse(s.slice(a, b + 1));
 }
 
+// Splits `text` into exactly drafts.length scenes at sentence boundaries, each cut placed where
+// the drafts' running length says it should be. Null when the drafts are too far from the text
+// (more than 15% longer or shorter) for their image prompts to still match what is narrated.
+function realignToText(drafts: string[], text: string): string[] | null {
+  const total = norm(text).length;
+  const draftLens = drafts.map((d) => norm(d).length);
+  const draftTotal = draftLens.reduce((a, b) => a + b, 0);
+  if (!total || !draftTotal || Math.abs(draftTotal - total) / total > 0.15) return null;
+  const sents = sentences(text);
+  if (sents.length < drafts.length) return null;
+
+  // Running length (normalised) at the end of each sentence.
+  const ends: number[] = [];
+  let acc = 0;
+  for (const s of sents) ends.push((acc += norm(s).length));
+
+  const out: string[] = [];
+  let start = 0;
+  let draftAcc = 0;
+  for (let i = 0; i < drafts.length; i++) {
+    if (i === drafts.length - 1) {
+      out.push(sents.slice(start).join(" "));
+      break;
+    }
+    draftAcc += draftLens[i];
+    const target = (draftAcc / draftTotal) * total;
+    // Leave at least one sentence for every scene still to come.
+    const maxEnd = sents.length - (drafts.length - 1 - i);
+    let end = start + 1;
+    while (end < maxEnd && Math.abs(ends[end] - target) < Math.abs(ends[end - 1] - target)) end++;
+    out.push(sents.slice(start, end).join(" "));
+    start = end;
+  }
+  return norm(out.join("")) === norm(text) ? out : null;
+}
+
 async function writeScript(item: CurriculumItem): Promise<FilmScript> {
   const existingKo = await koreanStoryFor(item);
   const en = await fetchNltPassage(item.passageRef).catch(() => null);
@@ -145,13 +181,21 @@ async function writeScript(item: CurriculumItem): Promise<FilmScript> {
   const scenes = (raw.scenes ?? []).filter((s) => s.text?.trim() && s.prompt?.trim());
   if (scenes.length < 2) throw new Error("script has too few scenes");
   const joined = norm(scenes.map((s) => s.text!).join(""));
+  let texts = scenes.map((s) => s.text!.trim());
   if (existingKo && joined !== norm(existingKo)) {
-    throw new Error("script narration does not match the app's Korean text");
+    // Claude drifted somewhere — a dropped particle, a changed quote mark. The whole passage used
+    // to be skipped for that (신명기 31장, 2026-11-29: "그림이 안그려져 있다"). The narration must be
+    // the app's own text, but the image prompts are still good, so re-cut the app's text at
+    // sentence boundaries in the same proportions as Claude's scenes and keep its prompts.
+    const realigned = realignToText(texts, existingKo);
+    if (!realigned) throw new Error("script narration does not match the app's Korean text");
+    log("realign", item.passageRef, "(narration drifted; re-cut from the app's text)");
+    texts = realigned;
   }
   return {
     title: raw.title?.trim() || formatPassageRefKorean(item.passageRef),
     style: STYLE,
-    scenes: scenes.map((s, i) => ({ text: s.text!.trim(), prompt: s.prompt!.trim(), seed: 100 + i })),
+    scenes: scenes.map((s, i) => ({ text: texts[i], prompt: s.prompt!.trim(), seed: 100 + i })),
   };
 }
 
