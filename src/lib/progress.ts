@@ -41,16 +41,35 @@ export type ProgressPayload = {
 // Deliberately includes season readings (Holy Week/Christmas/Thanksgiving) here — if you read
 // Palm Sunday's Matthew 21 passage, that's a real chapter read and should count, even though
 // season readings don't advance cursorPosition or count toward curriculumLength below.
-async function getTouchedChapters(profileId: number, since?: Date): Promise<Map<string, Set<number>>> {
+//
+// Only revealed readings count: an unrevealed row is the hidden prefetch buffer (see
+// ensurePrefetchedNext), a chapter the profile has not even been shown yet.
+//
+// `exceptReadingId` leaves one reading out — Brownie's report uses it for the reading that is up
+// on screen right now. Revealing a reading only means "read next" was tapped to show it; nothing
+// records that it was then read. Counting it said 신명기 다 마쳤어요 while the owner still had 33–34
+// in front of them (owner, 2026-11-30: "나 아직 신명기 다 안 읽었는데 다 읽었다고 나오네").
+export async function getTouchedChapters(
+  profileId: number,
+  since?: Date,
+  exceptReadingId?: number,
+): Promise<Map<string, Set<number>>> {
   const touched = new Map<string, Set<number>>();
 
   const readingRows = await db
-    .select({ passageRef: curriculumItems.passageRef })
+    .select({ id: readings.id, passageRef: curriculumItems.passageRef })
     .from(readings)
     .innerJoin(curriculumItems, eq(curriculumItems.id, readings.curriculumItemId))
-    .where(since ? and(eq(readings.profileId, profileId), gte(readings.createdAt, since)) : eq(readings.profileId, profileId));
+    .where(
+      and(
+        eq(readings.profileId, profileId),
+        eq(readings.revealed, true),
+        since ? gte(readings.createdAt, since) : undefined,
+      ),
+    );
 
   for (const r of readingRows) {
+    if (r.id === exceptReadingId) continue;
     const p = parsePassageRef(r.passageRef);
     const set = touched.get(p.book) ?? new Set<number>();
     for (let c = p.startChapter; c <= p.endChapter; c++) set.add(c);
