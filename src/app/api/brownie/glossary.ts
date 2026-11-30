@@ -45,9 +45,19 @@ export const GLOSSARY = {
       what: "오늘 분량을 내레이션 영상으로 보는 방식(2026-11 추가). 글로 읽기와 진도는 똑같이 \"다음 읽기\" 로 넘어간다. 영상으로 봤는지 글로 읽었는지는 기록되지 않는다 — film.ready 는 지금 대목에 영상이 있다는 뜻뿐",
     },
     {
+      term: "지금 차례 대목",
+      also: ["reading", "reading.state = up", "오늘 말씀"],
+      what: "지금 앱 화면에 떠 있는 대목. \"다음 읽기\" 를 눌러 펼쳐 둔 것일 뿐, 다 읽었다는 기록은 없다 — 이 대목을 \"읽었다\"·\"마쳤다\" 고 말하지 않는다. 그 앞 대목까지가 읽은 것이다. forDate 는 펼친 날이다",
+    },
+    {
+      term: "이 책 진도",
+      also: ["currentBookChaptersBeforeUp", "currentBookChaptersTouched"],
+      what: "currentBookChaptersBeforeUp 이 지금 차례 대목 앞까지 읽은 장 수다. currentBookChaptersTouched 는 화면에 떠 있는 대목까지 센 숫자라, 이게 currentBookTotalChapters 와 같아도 그 책을 다 읽은 게 아니다. 책을 다 마쳤다는 말은 다음 책 대목이 차례가 됐을 때만 한다",
+    },
+    {
       term: "마지막으로 읽은 날",
       also: ["lastReadDate"],
-      what: "성경을 마지막으로 연 날(글이든 영상이든). 이 날 이후를 '쉰 날' 로 센다",
+      what: "성경을 마지막으로 열어 새 대목을 펼친 날(글이든 영상이든). 그 대목을 읽었다는 뜻은 아니다. 이 날 이후를 '쉰 날' 로 센다",
     },
     {
       term: "예상 완독일",

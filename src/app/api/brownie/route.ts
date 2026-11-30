@@ -3,7 +3,7 @@ import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { curriculumItems, films, profiles, readings, users } from "@/db/schema";
 import { profileDateString } from "@/lib/date";
-import { getReadingProgress } from "@/lib/progress";
+import { getReadingProgress, getTouchedChapters } from "@/lib/progress";
 import { GLOSSARY } from "./glossary";
 
 // A status report for Brownie (the SL Studio assistant app), so it can answer "지금 통독
@@ -53,6 +53,7 @@ export async function GET(req: NextRequest) {
 
   const [todays] = await db
     .select({
+      readingId: readings.id,
       theme: readings.theme,
       passageRef: curriculumItems.passageRef,
       book: curriculumItems.book,
@@ -73,6 +74,7 @@ export async function GET(req: NextRequest) {
     ? []
     : await db
         .select({
+          readingId: readings.id,
           theme: readings.theme,
           passageRef: curriculumItems.passageRef,
           book: curriculumItems.book,
@@ -122,12 +124,28 @@ export async function GET(req: NextRequest) {
   // assistant reads answers out loud, and a list that long is not an answer.
   const progress = await getReadingProgress(profile, "cycle");
 
+  // The dashboard's chaptersTouched counts the reading that is up on screen. Nothing records that
+  // it was read — revealing it only means "read next" was tapped to show it — so for Brownie it is
+  // the one still ahead, not one behind. Without this the last reading of a book made Brownie say
+  // the book was finished while it was still on screen (owner, 2026-11-30, 신명기 33–34).
+  const upReading = todays ?? shown ?? null;
+  const currentBookChaptersBeforeUp = progress.currentBook
+    ? ((
+        await getTouchedChapters(profile.id, profile.currentCycleStartedAt ?? undefined, upReading?.readingId)
+      ).get(progress.currentBook)?.size ?? 0)
+    : null;
+
   return NextResponse.json({
     profile: profile.name,
     today,
     lastReadDate: lastOpenedDate,
     readToday: Boolean(todays),
-    reading: todays ?? shown ?? next ?? null,
+    // The reading that is up — on screen now. Shown, not confirmed read (see glossary).
+    reading: upReading
+      ? { theme: upReading.theme, passageRef: upReading.passageRef, book: upReading.book, itemId: upReading.itemId, forDate: "forDate" in upReading ? upReading.forDate : today, state: "up" }
+      : next
+        ? { ...next, state: "not started" }
+        : null,
     film: film ? { ready: true, minutes: film.durationSec ? Math.round(film.durationSec / 60) : null } : { ready: false },
     progress: {
       position: profile.cursorPosition,
@@ -141,6 +159,7 @@ export async function GET(req: NextRequest) {
       projectedCompletionDate: progress.projectedCompletionDate,
       currentBook: progress.currentBook,
       currentBookChaptersTouched: progress.currentBookChaptersTouched,
+      currentBookChaptersBeforeUp,
       currentBookTotalChapters: progress.currentBookTotalChapters,
       booksTouchedCount: progress.booksTouchedCount,
       booksTotal: 66,
