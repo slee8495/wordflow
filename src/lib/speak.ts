@@ -24,7 +24,7 @@ import { spellOutKoreanNumbers } from "@/lib/koreanNumbers";
 // /api/speak answers fresh audio with a year-long immutable Cache-Control, so the browser (and the
 // app's web view) would keep replaying the previous voice for any chunk it has already fetched.
 // Bump this whenever the voice changes; the server ignores it.
-const VOICE_VERSION = "aoede";
+const VOICE_VERSION = "iris";
 
 const audioBufferCache = new Map<string, ArrayBuffer>();
 const inFlight = new Map<string, Promise<ArrayBuffer | null>>();
