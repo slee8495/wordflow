@@ -13,7 +13,7 @@ import {
   type WorshipLink,
 } from "@/db/schema";
 import { MODEL } from "@/lib/ai/model";
-import { fetchNltPassage } from "@/lib/bible";
+import { getNltPassage } from "@/lib/nltPassage";
 import { searchWorshipSongs } from "@/lib/youtube";
 import { profileDateString } from "@/lib/date";
 
@@ -175,7 +175,7 @@ export async function generateEnglishStoryPassage(reference: string, englishVers
 }
 
 async function fetchPassageTexts(passageRef: string) {
-  const en = await fetchNltPassage(passageRef).catch(() => null);
+  const en = await getNltPassage(passageRef).catch(() => null);
   const [ko, enStory] = await Promise.all([
     generateKoreanPassage(passageRef, en).catch(() => null),
     en ? generateEnglishStoryPassage(passageRef, en).catch(() => null) : Promise.resolve(null),
