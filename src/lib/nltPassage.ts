@@ -35,15 +35,26 @@ export function parsePassageRef(ref: string): ParsedRef | null {
   return { book, startCh, startV: null, endCh: a, endV: null };
 }
 
+const PSALM_119_STANZAS = new Set(
+  "Aleph Beth Gimel Daleth He Waw Zayin Heth Teth Yodh Kaph Lamedh Mem Nun Samekh Ayin Pe Tsadhe Qoph Resh Shin Taw".split(" "),
+);
+
 function sliceVerses(chapterText: string, from: number | null, to: number | null): string {
   if (from === null && to === null) return chapterText;
-  return chapterText
-    .split("\n")
-    .filter((line) => {
-      const n = Number(line.match(/^\((\d+)\)/)?.[1] ?? NaN);
-      if (Number.isNaN(n)) return false;
-      return (from === null || n >= from) && (to === null || n <= to);
-    })
+  const lines = chapterText.split("\n");
+  // Unnumbered lines are either a verse's poetry continuation (belongs to the verse above) or,
+  // before the first numbered line, a psalm's title/superscription (belongs to verse 1).
+  const verseOf: number[] = new Array(lines.length);
+  // Psalm 119's stanza headings ("Yodh") are the exception: they head the verse below.
+  let current = 1;
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^\((\d+)\)/);
+    if (m) current = Number(m[1]);
+    const nextNum = lines[i + 1]?.match(/^\((\d+)\)/);
+    verseOf[i] = !m && nextNum && PSALM_119_STANZAS.has(lines[i].trim()) ? Number(nextNum[1]) : current;
+  }
+  return lines
+    .filter((_, i) => (from === null || verseOf[i] >= from) && (to === null || verseOf[i] <= to))
     .join("\n");
 }
 

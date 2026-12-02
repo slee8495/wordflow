@@ -41,8 +41,12 @@ async function main() {
       let text: string | null = null;
       for (let attempt = 0; attempt < 3 && !text; attempt++) {
         try {
-          const t = await fetchNltPassage(`${nltRefBook(book)} ${chapter}`);
-          if (/^\(1\) /.test(t)) text = t;
+          // Some chapters open with "11:1 ..." instead of "(1) ..." (the API marks a chapter's
+          // first verse differently there); normalize so every stored chapter is "(N)"-numbered.
+          // Psalms (title/superscription) and Song (speaker labels) legitimately have unnumbered
+          // lines before/between verses, so only require that some verse marker is present.
+          const t = (await fetchNltPassage(`${nltRefBook(book)} ${chapter}`)).replace(/^\d+:1 +/m, "(1) ");
+          if (/^\(\d+\) /m.test(t)) text = t;
           else throw new Error(`unexpected text: ${t.slice(0, 80)}`);
         } catch (err) {
           if (attempt === 2) failed.push(`${book} ${chapter}: ${err instanceof Error ? err.message : err}`);
