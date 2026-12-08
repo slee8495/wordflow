@@ -97,7 +97,16 @@ export async function computeTargets(): Promise<CurriculumItem[]> {
 // ---------- script (the only Claude step) ----------
 
 function sentences(text: string): string[] {
-  return (text.match(/[^.!?]+[.!?]+["'‘’“”]*|[^.!?]+$/g) ?? [text]).map((s) => s.trim()).filter(Boolean);
+  // Closing quotes AND brackets stay with their sentence: "…했다.)" used to leave a lone ")" that
+  // /api/speak rejects, so 여호수아 16-17장 failed two nights running (2026-12-02/03).
+  const parts = (text.match(/[^.!?]+[.!?]+["'‘’“”)\]」』]*|[^.!?]+$/g) ?? [text]).map((s) => s.trim()).filter(Boolean);
+  // Anything with nothing speakable (stray punctuation) joins the sentence before it.
+  const out: string[] = [];
+  for (const s of parts) {
+    if (out.length && !/[\p{L}\p{N}]/u.test(s)) out[out.length - 1] += s;
+    else out.push(s);
+  }
+  return out;
 }
 
 const norm = (s: string) => s.replace(/\s+/g, "");
