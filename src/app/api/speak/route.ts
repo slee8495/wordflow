@@ -20,7 +20,8 @@ const VOICE = SPEECH_VOICE;
 function blobPathFor(text: string) {
   // Older voices' files (tts/nova/…, tts/gemini-aoede/…) stay in Blob storage, they're just never
   // looked up again. Keyed on the untagged text: the tags are a function of it.
-  const hash = createHash("sha256").update(`${SPEECH_MODEL_ID}:${VOICE}:${text}`).digest("hex");
+  // "nowhisper": audio made before whispers were dropped (2026-12-08) is never reused.
+  const hash = createHash("sha256").update(`${SPEECH_MODEL_ID}:${VOICE}:nowhisper:${text}`).digest("hex");
   return `tts/grok-${VOICE.toLowerCase()}/${hash}.mp3`;
 }
 
