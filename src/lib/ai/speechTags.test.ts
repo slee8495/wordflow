@@ -1,7 +1,11 @@
 // npx tsx --test src/lib/ai/speechTags.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { validTagged } from "./speechTags";
+import { stripWhisper, validTagged } from "./speechTags";
+
+test("whispers are dropped, words and other tags kept", () => {
+  assert.equal(stripWhisper("“<whisper>촛불은 왜?</whisper>” [pause] <soft>난</soft>"), "“촛불은 왜?” [pause] <soft>난</soft>");
+});
 
 const ko = "“촛불은 왜?” 데이지가 말했다. “난 항상 놓쳐요.”";
 
