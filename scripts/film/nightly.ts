@@ -216,8 +216,12 @@ async function narrate(text: string, dir: string): Promise<string> {
   const spoken = spellOutKoreanNumbers(text);
   const file = path.join(dir, createHash("sha1").update(spoken).digest("hex").slice(0, 16) + ".mp3");
   if (fs.existsSync(file)) return file;
+  // Second half of the attempts send a cleaned copy (no brackets / quote marks / odd symbols): a
+  // stray mark the voice can't read must not cost the whole film (사사기 8장, 2026-12-07).
+  const plain = spoken.replace(/[()\[\]{}<>「」『』《》〈〉"'‘’“”*_#~|]/g, " ").replace(/\s+/g, " ").trim();
   for (let attempt = 0; attempt < 6; attempt++) {
-    const res = await fetch(`${SPEAK_URL}?text=${encodeURIComponent(spoken)}`, { redirect: "follow" });
+    const say = attempt >= 3 && plain ? plain : spoken;
+    const res = await fetch(`${SPEAK_URL}?text=${encodeURIComponent(say)}`, { redirect: "follow" });
     if (res.ok && (res.headers.get("content-type") ?? "").includes("audio")) {
       fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
       await sleep(1600); // stay under /api/speak's 40-per-minute limit on fresh generations
@@ -333,13 +337,26 @@ async function main() {
   }
   log("targets:", targets.map((t) => `${t.id}:${t.passageRef}`).join(", "));
 
-  let failed = 0;
+  // A film that fails once (voice server hiccup, Claude drift) gets a second try at the end of the
+  // same run instead of waiting a whole night — by then it may already have been read without
+  // pictures (사사기 8장, 2026-12-07: "앞으로는 이렇게 누락되는 일 없게").
+  const retry: CurriculumItem[] = [];
   for (const item of targets) {
     try {
       await makeFilm(item, allowClaude, dry);
     } catch (e) {
-      failed++;
+      retry.push(item);
       log(`FAILED  ${item.passageRef}:`, e instanceof Error ? e.message : e);
+    }
+  }
+  let failed = 0;
+  for (const item of retry) {
+    log(`retry   ${item.passageRef}`);
+    try {
+      await makeFilm(item, allowClaude, dry);
+    } catch (e) {
+      failed++;
+      log(`FAILED  ${item.passageRef} (again):`, e instanceof Error ? e.message : e);
     }
   }
   if (!only) await purge(targets.map((t) => t.id), dry);
