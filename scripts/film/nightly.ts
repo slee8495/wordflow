@@ -10,7 +10,7 @@
 // 3. Every ready film that is no longer in that window gets its video deleted from Blob — the
 //    script stays, so coming back around the curriculum just re-renders it.
 //
-// Usage: npx tsx --env-file=.env.local scripts/film/nightly.ts [--item <curriculumItemId>] [--dry]
+// Usage: npx tsx --env-file=.env.local scripts/film/nightly.ts [--item <curriculumItemId> [--force]] [--dry]
 // FILM_ALLOW_CLAUDE=0 (set by nightly.sh when the control tower says skip) → no new scripts this run.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -25,6 +25,7 @@ import { peekCurrentCurriculumItem } from "@/lib/generateReading";
 import { fetchNltPassage } from "@/lib/bible";
 import { spellOutKoreanNumbers } from "@/lib/koreanNumbers";
 import { formatPassageRefKorean } from "@/lib/passageRef";
+import { POSE_RULE, sceneProblems } from "@/lib/filmPose";
 
 // How many readings past the current one to keep filmed. 2026-11-25 the user tried 10, then went back
 // to 3: "10일치는 너무 무리인듯 하다 맥북한테도 … 부족하다 싶으면 그때 다시 늘리자".
@@ -181,6 +182,7 @@ async function writeScript(item: CurriculumItem): Promise<FilmScript> {
     en ? `NLT text:\n${en}` : "",
     `Then split that Korean narration, in order and without changing a single character, into consecutive scenes (one scene per ~2-4 sentences; 3 to 14 scenes). Concatenating every scene's "text" must give back the full narration.`,
     `For each scene write an English image prompt for a photorealistic still (an AI image model will render it): one concrete, filmable moment — who, where, action, light, camera framing. Historically accurate setting and costume for this book's era. Real people, never cartoon. Describe only what IS in the frame; never write "no X" (the image model adds anything you name). For laws, poetry or letters, show the people who lived them (a family, a farmer, a scribe, a congregation) rather than abstractions. Depict God only through light, fire, cloud or wind, never as a person. Keep violence implied, never gore. Keep recurring characters described consistently across scenes.`,
+    POSE_RULE,
     `Reply with ONLY this JSON: {"title": "<Korean passage name · short Korean theme>", "scenes": [{"text": "<Korean narration for this scene>", "prompt": "<English image prompt>"}]}`,
   ]
     .filter(Boolean)
@@ -201,11 +203,38 @@ async function writeScript(item: CurriculumItem): Promise<FilmScript> {
     log("realign", item.passageRef, "(narration drifted; re-cut from the app's text)");
     texts = realigned;
   }
-  return {
+  return fixPoses(item, {
     title: raw.title?.trim() || formatPassageRefKorean(item.passageRef),
     style: STYLE,
     scenes: scenes.map((s, i) => ({ text: texts[i], prompt: s.prompt!.trim(), seed: 100 + i })),
-  };
+  });
+}
+
+// Rewrites any image prompt that would draw a kiss or a bow as a person lying down (see
+// src/lib/filmPose.ts). Returns the script unchanged when nothing needs fixing.
+function fixPoses(item: CurriculumItem, script: FilmScript): FilmScript {
+  const bad = script.scenes.map((s, i) => ({ i, s, why: sceneProblems(s) })).filter((b) => b.why.length);
+  if (!bad.length) return script;
+  log("poses  ", item.passageRef, bad.map((b) => `#${b.i} ${b.why.join("+")}`).join(", "));
+  const prompt = [
+    `These English image prompts for a photorealistic Bible film (${item.passageRef}) must be rewritten.`,
+    POSE_RULE,
+    `Keep everything else in each prompt the same — people, costume, place, light, framing. Describe only what IS in the frame.`,
+    JSON.stringify(bad.map((b) => ({ i: b.i, narration: b.s.text, prompt: b.s.prompt }))),
+    `Reply with ONLY this JSON: {"prompts": [{"i": <same i>, "prompt": "<rewritten English image prompt>"}]}`,
+  ].join("\n\n");
+  const raw = claudeJson(prompt) as { prompts?: { i?: number; prompt?: string }[] };
+  const scenes = script.scenes.map((s) => ({ ...s }));
+  for (const p of raw.prompts ?? []) {
+    if (typeof p.i === "number" && scenes[p.i] && p.prompt?.trim()) {
+      scenes[p.i].prompt = p.prompt.trim();
+      // Kept wording (a toppled idol, a fallen body) is not asked about again.
+      scenes[p.i].poseChecked = true;
+    }
+  }
+  const still = scenes.filter((s) => sceneProblems(s).length).length;
+  if (still) throw new Error(`${still} image prompt(s) still draw a kiss or a lying bow`);
+  return { ...script, scenes };
 }
 
 // ---------- narration ----------
@@ -235,17 +264,42 @@ async function narrate(text: string, dir: string): Promise<string> {
 
 // ---------- render + upload ----------
 
+// Marks each still in the work dir with the hash of what drew it (style + prompt + seed); a still
+// whose mark differs from `script` is deleted so render.py draws it again. A work dir from before
+// these marks is read through the plan.json its last render used.
+function stampStills(itemId: number, script: FilmScript) {
+  const wd = path.join(WORK, String(itemId));
+  const imgDir = path.join(wd, "images");
+  const planFile = path.join(wd, "plan.json");
+  const prev: { style: string; scenes: { prompt: string; seed: number }[] } | null = fs.existsSync(planFile)
+    ? JSON.parse(fs.readFileSync(planFile, "utf8"))
+    : null;
+  fs.mkdirSync(imgDir, { recursive: true });
+  script.scenes.forEach((sc, i) => {
+    const img = path.join(imgDir, `${String(i).padStart(2, "0")}.png`);
+    const sigFile = img.replace(/\.png$/, ".sig");
+    const sig = stillSig(script.style, sc);
+    const had = fs.existsSync(sigFile)
+      ? fs.readFileSync(sigFile, "utf8")
+      : prev?.scenes[i]
+        ? stillSig(prev.style, prev.scenes[i])
+        : null;
+    if (had !== sig) fs.rmSync(img, { force: true });
+    fs.writeFileSync(sigFile, sig);
+  });
+  fs.rmSync(path.join(wd, "script.sig"), { force: true });
+}
+
+export const stillSig = (style: string, sc: { prompt: string; seed: number }) =>
+  createHash("sha1").update(JSON.stringify([style, sc.prompt, sc.seed])).digest("hex");
+
 async function render(item: CurriculumItem, script: FilmScript) {
   const wd = path.join(WORK, String(item.id));
   const ttsDir = path.join(wd, "tts");
   fs.mkdirSync(ttsDir, { recursive: true });
-  // A changed script must not reuse stills drawn from the old prompts.
-  const sig = createHash("sha1").update(JSON.stringify(script)).digest("hex");
-  const sigFile = path.join(wd, "script.sig");
-  if (fs.existsSync(sigFile) && fs.readFileSync(sigFile, "utf8") !== sig) {
-    fs.rmSync(path.join(wd, "images"), { recursive: true, force: true });
-  }
-  fs.writeFileSync(sigFile, sig);
+  // A changed script must not reuse stills drawn from the old prompts. Each still carries the hash of
+  // what drew it, so a script with one re-worded prompt re-draws just that one still.
+  stampStills(item.id, script);
 
   const scenes = [];
   for (const sc of script.scenes) {
@@ -281,12 +335,23 @@ async function render(item: CurriculumItem, script: FilmScript) {
 
 // ---------- main ----------
 
-async function makeFilm(item: CurriculumItem, allowClaude: boolean, dry: boolean) {
+async function makeFilm(item: CurriculumItem, allowClaude: boolean, dry: boolean, force = false) {
   const [film] = await db.select().from(films).where(eq(films.curriculumItemId, item.id)).limit(1);
-  if (film?.status === "ready" && film.videoUrl) return log(`ready   ${item.passageRef}`);
-  if (dry) return log(`todo    ${item.passageRef} (${film ? "has script" : "needs script"})`);
+  // A saved script written before the pose rule (2026-12-19) may still draw a kiss or a lying bow —
+  // such a film is re-drawn even if it is ready (only the changed stills are regenerated).
+  const needsPoseFix = !!film?.script.scenes.some((s) => sceneProblems(s).length);
+  if (film?.status === "ready" && film.videoUrl && !needsPoseFix && !force) return log(`ready   ${item.passageRef}`);
+  if (dry) return log(`todo    ${item.passageRef} (${film ? (needsPoseFix ? "pose fix" : "has script") : "needs script"})`);
 
   let script = film?.script;
+  if (script && needsPoseFix) {
+    if (!allowClaude) {
+      if (film?.status === "ready") return log(`ready   ${item.passageRef} (pose fix waits for Claude)`);
+      return log(`skip    ${item.passageRef} (pose fix needs Claude, not allowed this run)`);
+    }
+    script = fixPoses(item, script);
+    await db.update(films).set({ script, updatedAt: new Date() }).where(eq(films.curriculumItemId, item.id));
+  }
   if (!script) {
     if (!allowClaude) return log(`skip    ${item.passageRef} (needs a script, Claude not allowed this run)`);
     log(`script  ${item.passageRef}`);
@@ -302,6 +367,9 @@ async function makeFilm(item: CurriculumItem, allowClaude: boolean, dry: boolean
     .update(films)
     .set({ status: "ready", ...out, updatedAt: new Date() })
     .where(eq(films.curriculumItemId, item.id));
+  // A re-drawn film replaces an earlier upload — drop the old files.
+  const old = [film?.videoUrl, film?.posterUrl].filter((u): u is string => !!u);
+  if (old.length) await del(old).catch((e) => log("  blob delete failed", String(e)));
   log(`done    ${item.passageRef} ${Math.round(out.durationSec)}s`);
 }
 
@@ -328,6 +396,8 @@ async function main() {
   const dry = args.includes("--dry");
   const allowClaude = process.env.FILM_ALLOW_CLAUDE !== "0";
   const only = args.includes("--item") ? Number(args[args.indexOf("--item") + 1]) : null;
+  // --force (with --item): re-render a ready film, e.g. after its script was edited by hand.
+  const force = !!only && args.includes("--force");
 
   let targets: CurriculumItem[];
   if (only) {
@@ -343,7 +413,7 @@ async function main() {
   const retry: CurriculumItem[] = [];
   for (const item of targets) {
     try {
-      await makeFilm(item, allowClaude, dry);
+      await makeFilm(item, allowClaude, dry, force);
     } catch (e) {
       retry.push(item);
       log(`FAILED  ${item.passageRef}:`, e instanceof Error ? e.message : e);
@@ -353,7 +423,7 @@ async function main() {
   for (const item of retry) {
     log(`retry   ${item.passageRef}`);
     try {
-      await makeFilm(item, allowClaude, dry);
+      await makeFilm(item, allowClaude, dry, force);
     } catch (e) {
       failed++;
       log(`FAILED  ${item.passageRef} (again):`, e instanceof Error ? e.message : e);
