@@ -372,7 +372,9 @@ export const films = pgTable("films", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
-export type FilmScene = { prompt: string; seed: number; text: string };
+// poseChecked: this prompt was looked at under the pose rule (src/lib/filmPose.ts) and kept as is —
+// e.g. a toppled idol or a fallen soldier lying face down is not a bow.
+export type FilmScene = { prompt: string; seed: number; text: string; poseChecked?: true };
 export type FilmScript = { title: string; style: string; scenes: FilmScene[] };
 export type FilmCue = { start: number; end: number; text: string };
 
