@@ -10,6 +10,7 @@ import { TimezoneProvider } from "./TimezoneProvider";
 import { UiLanguageProvider } from "./UiLanguageProvider";
 import { UserProvider } from "./UserProvider";
 import { SettingsLink } from "./SettingsLink";
+import { NotificationBell } from "./NotificationBell";
 import { FONT_SCALE_STORAGE_KEY } from "@/lib/fontScale";
 import "./globals.css";
 
@@ -78,9 +79,12 @@ export default function RootLayout({
                       style={{ paddingTop: "env(safe-area-inset-top)" }}
                     >
                       <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">
-                        <span className="text-lg font-semibold tracking-tight text-[var(--clay-deep)]">📖 Wordflow</span>
-                        <div className="flex items-center gap-2">
+                        <span className="text-lg font-semibold tracking-tight text-[var(--clay-deep)]">
+                          📖<span className="hidden sm:inline"> Wordflow</span>
+                        </span>
+                        <div className="flex items-center gap-1 sm:gap-2">
                           <AppNav />
+                          <NotificationBell />
                           <SettingsLink />
                         </div>
                       </div>

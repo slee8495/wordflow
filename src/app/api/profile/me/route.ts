@@ -4,6 +4,7 @@ import { auth } from "@/auth";
 import { db } from "@/db";
 import { profiles, users } from "@/db/schema";
 import { resolveEntitlement } from "@/lib/family";
+import { isChurchMember } from "@/lib/notify";
 
 // Tells the client which of three states it's in: not signed in, signed in but hasn't linked/
 // created a profile yet (needs the claim-or-create onboarding step), or fully ready. Never
@@ -45,5 +46,6 @@ export async function GET() {
     plan,
     readingBookmark: profile.readingBookmark,
     todayBookmark: profile.todayBookmark,
+    church: entitlement.hasAccess && (await isChurchMember(session.user.id).catch(() => false)),
   });
 }

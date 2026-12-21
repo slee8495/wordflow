@@ -17,6 +17,9 @@ import SwiftUI
  */
 @main
 struct WordflowApp: App {
+    // 푸시 알림 등록·알림 눌렀을 때 (PushBridge.swift).
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
     init() {
         /*
           낭독이 잠금 화면 뒤에서도 이어지게 하는 자리.

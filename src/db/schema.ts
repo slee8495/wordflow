@@ -378,6 +378,79 @@ export type FilmScene = { prompt: string; seed: number; text: string; poseChecke
 export type FilmScript = { title: string; style: string; scenes: FilmScene[] };
 export type FilmCue = { start: number; end: number; text: string };
 
+// --- 교회 (2026-12-21 user: 디사이플교회 주일 본문 + Ordinary 설교/찬양) ---
+
+// One Disciple Church Sunday: the sermon passage(s) from the church's 주일설교 board, turned into
+// the same "영상 + 배경 + 적용" the Today tab shows. Each passage is its own curriculum_items row
+// (season "disciple", orderIndex 200000+, never in the rotation) so the nightly film loop and
+// /api/film work on it unchanged. `passages[i].content` is the Today-style generated content.
+export type ChurchPassage = {
+  curriculumItemId: number;
+  passageRef: string;
+  content: {
+    theme: string;
+    themeEn: string | null;
+    historicalContext: string;
+    historicalContextEn: string | null;
+    personalMessage: string;
+    personalMessageEn: string | null;
+    passageTextKoVerses: string | null;
+    passageTextKoStory: string | null;
+    passageTextEn: string | null;
+  };
+};
+export const churchWeeks = pgTable("church_weeks", {
+  id: serial("id").primaryKey(),
+  sundayDate: date("sunday_date").notNull().unique(),
+  sermonTitle: text("sermon_title").notNull(),
+  preacher: text("preacher"),
+  passageLabel: text("passage_label").notNull(), // as the church wrote it, e.g. "로마서 5장 1-6절"
+  sourceUrl: text("source_url"),
+  passages: jsonb("passages").$type<ChurchPassage[]>().notNull(),
+  // Set once the "본문 준비됐어요" push went out, so it goes out once.
+  notifiedAt: timestamp("notified_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// The newest Ordinary (EM) sermon and worship video — one row per kind, overwritten when a newer
+// one appears ("일주일동안 보관하고 계속 덮어쓰기").
+export const ordinaryMedia = pgTable("ordinary_media", {
+  kind: varchar("kind", { length: 16 }).primaryKey(), // "sermon" | "worship"
+  videoId: varchar("video_id", { length: 32 }).notNull(),
+  title: text("title").notNull(),
+  publishedAt: timestamp("published_at", { withTimezone: true }),
+  foundAt: timestamp("found_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// The in-app bell. Unread rows (readAt null) are also the number on the iPhone app icon.
+export const appNotifications = pgTable("app_notifications", {
+  id: serial("id").primaryKey(),
+  profileId: integer("profile_id")
+    .notNull()
+    .references(() => profiles.id, { onDelete: "cascade" }),
+  kind: varchar("kind", { length: 32 }).notNull(), // "film" | "disciple" | "ordinary"
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  url: text("url").notNull(),
+  readAt: timestamp("read_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+// iPhone app (ios/) device tokens for Apple push — a WKWebView has no Push API, so the web-push
+// rows above can't reach the app.
+export const apnsDevices = pgTable("apns_devices", {
+  id: serial("id").primaryKey(),
+  profileId: integer("profile_id")
+    .notNull()
+    .references(() => profiles.id, { onDelete: "cascade" }),
+  token: text("token").notNull().unique(),
+  env: varchar("env", { length: 16 }).notNull(), // "sandbox" | "production"
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type ChurchWeek = typeof churchWeeks.$inferSelect;
+export type AppNotification = typeof appNotifications.$inferSelect;
 export type User = typeof users.$inferSelect;
 export type Profile = typeof profiles.$inferSelect;
 export type CurriculumItem = typeof curriculumItems.$inferSelect;

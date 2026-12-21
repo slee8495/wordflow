@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useUiLanguage } from "./UiLanguageProvider";
+import { useUser } from "./UserProvider";
 
 const TABS = [
   { href: "/", key: "nav.today" },
@@ -11,11 +12,16 @@ const TABS = [
 
 export function AppNav() {
   const pathname = usePathname();
-  const { t } = useUiLanguage();
+  const { t, uiLang } = useUiLanguage();
+  const { church } = useUser();
+
+  const tabs: { href: string; label: string }[] = TABS.map((tab) => ({ href: tab.href, label: t(tab.key) }));
+  // 교회 (디사이플교회 + Ordinary) — only for the operator and their family plan.
+  if (church) tabs.push({ href: "/church", label: uiLang === "en" ? "Church" : "교회" });
 
   return (
     <nav className="flex gap-1">
-      {TABS.map((tab) => {
+      {tabs.map((tab) => {
         const active = pathname === tab.href;
         return (
           <Link
@@ -27,7 +33,7 @@ export function AppNav() {
                 : "text-[var(--ink-soft)] hover:text-[var(--ink)]"
             }`}
           >
-            {t(tab.key)}
+            {tab.label}
           </Link>
         );
       })}

@@ -14,7 +14,7 @@ settings:
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "0.1"
     # 올릴 때마다 하나씩 올린다. 안 올리면 App Store Connect 가 거절한다.
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "2"
     SWIFT_VERSION: "5.0"
 
 targets:
@@ -32,7 +32,13 @@ targets:
     info:
       path: Wordflow/Info.plist
       properties:
-        UIBackgroundModes: [audio]
+        UIBackgroundModes: [audio, remote-notification]
+    # 푸시 알림 (PushBridge.swift). 내보낼 때(TestFlight/App Store) Xcode 가 배포 프로필의
+    # production 으로 바꿔 준다 — 여기 development 는 Xcode 에서 바로 깐 빌드용이다.
+    entitlements:
+      path: Wordflow/Wordflow.entitlements
+      properties:
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.slstudio.wordflow
