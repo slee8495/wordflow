@@ -4,23 +4,26 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { INBOX_CHANGED, setAppBadge } from "@/lib/appBadge";
 import { useUser } from "../UserProvider";
+import { useUiLanguage } from "../UiLanguageProvider";
 import { AuthScreen } from "../AuthScreen";
 import { LandingScreen } from "../LandingScreen";
 
 type Item = { id: number; kind: string; title: string; body: string; url: string; readAt: string | null; createdAt: string };
 
-function when(iso: string) {
+function when(iso: string, lang: "ko" | "en") {
   const d = new Date(iso);
   const mins = Math.round((Date.now() - d.getTime()) / 60000);
-  if (mins < 1) return "방금";
-  if (mins < 60) return `${mins}분 전`;
-  if (mins < 60 * 24) return `${Math.round(mins / 60)}시간 전`;
-  return new Intl.DateTimeFormat("ko-KR", { month: "long", day: "numeric", weekday: "short" }).format(d);
+  const en = lang === "en";
+  if (mins < 1) return en ? "just now" : "방금";
+  if (mins < 60) return en ? `${mins} min ago` : `${mins}분 전`;
+  if (mins < 60 * 24) return en ? `${Math.round(mins / 60)} h ago` : `${Math.round(mins / 60)}시간 전`;
+  return new Intl.DateTimeFormat(en ? "en-US" : "ko-KR", { month: "long", day: "numeric", weekday: "short" }).format(d);
 }
 
 // The bell's list. Tapping a notice marks it read and opens the page it is about.
 export default function NotificationsPage() {
   const { status, name } = useUser();
+  const { uiLang } = useUiLanguage();
   const router = useRouter();
   const [items, setItems] = useState<Item[] | null>(null);
 
@@ -62,20 +65,24 @@ export default function NotificationsPage() {
   if (name === null) return <AuthScreen />;
 
   const unread = items?.filter((i) => !i.readAt).length ?? 0;
+  const tr = (ko: string, en: string) => (uiLang === "en" ? en : ko);
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between">
-        <h1 className="text-lg font-semibold text-[var(--ink)]">🔔 알림</h1>
+        <h1 className="text-lg font-semibold text-[var(--ink)]">🔔 {tr("알림", "Notifications")}</h1>
         {unread > 0 && (
           <button onClick={readAll} className="text-xs text-[var(--ink-soft)] hover:text-[var(--ink)]">
-            모두 읽음
+            {tr("모두 읽음", "Mark all read")}
           </button>
         )}
       </div>
-      {items === null && <p className="text-sm text-[var(--ink-soft)]">불러오는 중…</p>}
+      {items === null && <p className="text-sm text-[var(--ink-soft)]">{tr("불러오는 중…", "Loading…")}</p>}
       {items?.length === 0 && (
         <p className="text-sm text-[var(--ink-soft)]">
-          아직 알림이 없어요. 새벽에 영상이 그려지거나, 디사이플 주일 말씀·Ordinary 설교가 올라오면 여기로 알려 드려요.
+          {tr(
+            "아직 알림이 없어요. 새벽에 영상이 그려지거나, 디사이플 주일 말씀·Ordinary 설교가 올라오면 여기로 알려 드려요.",
+            "No notifications yet. They'll show up here when films are drawn overnight, or the Disciple Sunday passage or an Ordinary sermon is up.",
+          )}
         </p>
       )}
       {items?.map((item) => (
@@ -92,7 +99,7 @@ export default function NotificationsPage() {
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-semibold text-[var(--ink)]">{item.title}</span>
             <span className="mt-0.5 block whitespace-pre-line text-sm leading-snug text-[var(--ink-soft)]">{item.body}</span>
-            <span className="mt-1 block text-xs text-[var(--ink-soft)] opacity-70">{when(item.createdAt)}</span>
+            <span className="mt-1 block text-xs text-[var(--ink-soft)] opacity-70">{when(item.createdAt, uiLang)}</span>
           </span>
         </button>
       ))}
