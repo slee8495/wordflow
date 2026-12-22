@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prepareDiscipleWeek } from "@/lib/church";
+import { prepareChurchWeek } from "@/lib/church";
 
 export const maxDuration = 300;
 
@@ -22,9 +22,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "row {date,title,passage} is required" }, { status: 400 });
   }
   try {
-    const week = await prepareDiscipleWeek(
+    const week = await prepareChurchWeek(
+      "disciple",
       {
-        wrId: Number(row.wrId) || 0,
         date: row.date,
         title: row.title,
         passage: row.passage,
@@ -33,7 +33,11 @@ export async function POST(req: NextRequest) {
       typeof body.sourceUrl === "string" ? body.sourceUrl : null,
     );
     return NextResponse.json({
-      week: { id: week.id, sundayDate: week.sundayDate, passages: week.passages.map((p) => ({ curriculumItemId: p.curriculumItemId, passageRef: p.passageRef })) },
+      week: {
+        id: week.id,
+        sundayDate: week.sundayDate,
+        passages: week.passages.map((p) => ({ curriculumItemId: p.curriculumItemId, passageRef: p.passageRef })),
+      },
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

@@ -1,8 +1,8 @@
--- One-off: creates the church + notification tables (src/db/schema.ts). Additive only.
+-- One-off: creates the church + notification tables (src/db/schema.ts). Additive, idempotent.
 -- Run: npx tsx --env-file=.env.local scripts/church/createTables.ts
 CREATE TABLE IF NOT EXISTS church_weeks (
   id serial PRIMARY KEY,
-  sunday_date date NOT NULL UNIQUE,
+  sunday_date date NOT NULL,
   sermon_title text NOT NULL,
   preacher text,
   passage_label text NOT NULL,
@@ -12,6 +12,14 @@ CREATE TABLE IF NOT EXISTS church_weeks (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+-- 2026-12-21: one row per service, overwritten each week ("계속 저장 안해도 되. 그냥 덮어쓰면 되").
+ALTER TABLE church_weeks ADD COLUMN IF NOT EXISTS church varchar(16) NOT NULL DEFAULT 'disciple';
+ALTER TABLE church_weeks DROP CONSTRAINT IF EXISTS church_weeks_sunday_date_unique;
+ALTER TABLE church_weeks DROP CONSTRAINT IF EXISTS church_weeks_sunday_date_key;
+DELETE FROM church_weeks a USING church_weeks b
+  WHERE a.church = b.church AND a.sunday_date < b.sunday_date;
+CREATE UNIQUE INDEX IF NOT EXISTS church_weeks_church_unique ON church_weeks (church);
+
 CREATE TABLE IF NOT EXISTS ordinary_media (
   kind varchar(16) PRIMARY KEY,
   video_id varchar(32) NOT NULL,

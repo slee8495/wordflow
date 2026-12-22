@@ -399,9 +399,13 @@ export type ChurchPassage = {
     passageTextEn: string | null;
   };
 };
+// One row per service, overwritten each week (2026-12-21 user: "계속 저장 안해도 되. 그냥 덮어쓰면 되").
+// church: "disciple" (한어 예배, from the 주일설교 board, ready Sunday morning) | "ordinary" (EM,
+// from the sermon video's title, ready the morning after it's uploaded on Monday).
 export const churchWeeks = pgTable("church_weeks", {
   id: serial("id").primaryKey(),
-  sundayDate: date("sunday_date").notNull().unique(),
+  church: varchar("church", { length: 16 }).default("disciple").notNull().unique(),
+  sundayDate: date("sunday_date").notNull(),
   sermonTitle: text("sermon_title").notNull(),
   preacher: text("preacher"),
   passageLabel: text("passage_label").notNull(), // as the church wrote it, e.g. "로마서 5장 1-6절"

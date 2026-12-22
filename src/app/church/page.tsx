@@ -24,7 +24,7 @@ type Week = {
   passages: ChurchPassage[];
 };
 type Media = { videoId: string; title: string; url: string; publishedAt: string | null } | null;
-type ChurchData = { week: Week | null; ordinary: { sermon: Media; worship: Media } };
+type ChurchData = { week: Week | null; ordinary: { sermon: Media; worship: Media; week: Week | null } };
 
 const sid = (itemId: number, part: string) => `church-${itemId}-${part}`;
 
@@ -266,6 +266,17 @@ export default function ChurchPage() {
           {data.ordinary.sermon || data.ordinary.worship ? (
             <>
               <VideoCard label="이번 주 설교" media={data.ordinary.sermon} />
+              {data.ordinary.week && (
+                <>
+                  <p className="mt-2 text-sm text-[var(--ink-soft)]">
+                    설교 본문 · {data.ordinary.week.passageLabel}
+                    {data.ordinary.week.preacher ? ` · ${data.ordinary.week.preacher}` : ""}
+                  </p>
+                  {data.ordinary.week.passages.map((p) => (
+                    <PassageBlock key={p.curriculumItemId} p={p} lang={uiLang} />
+                  ))}
+                </>
+              )}
               <VideoCard label="최신 찬양" media={data.ordinary.worship} />
             </>
           ) : (

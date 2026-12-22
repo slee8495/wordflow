@@ -25,10 +25,12 @@ const decode = (s: string) =>
 export function parseSermonBoard(html: string): SermonRow[] {
   const rows: SermonRow[] = [];
   for (const tr of html.split(/<tr[\s>]/i).slice(1)) {
-    const date = tr.match(/<td class='[^']*\bdate'[^>]*>\s*(\d{4}-\d{2}-\d{2})\s*<\/td>/)?.[1];
-    const title = tr.match(/wr_id=(\d+)'[^>]*class='castSubject'[^>]*>([\s\S]*?)<\/a>/);
-    const passage = tr.match(/<td class='[^']*\bbible'[^>]*>([\s\S]*?)<\/td>/)?.[1];
-    const preacher = tr.match(/<td class='[^']*\bpreacher'[^>]*>([\s\S]*?)<\/td>/)?.[1];
+    // The server writes attributes in single quotes; a browser's serialized DOM (the headless-Chrome
+    // fallback) in double quotes, with &amp; in hrefs. Read both.
+    const date = tr.match(/<td class=["'][^"']*\bdate["'][^>]*>\s*(\d{4}-\d{2}-\d{2})\s*<\/td>/)?.[1];
+    const title = tr.match(/wr_id=(\d+)["'][^>]*class=["']castSubject["'][^>]*>([\s\S]*?)<\/a>/);
+    const passage = tr.match(/<td class=["'][^"']*\bbible["'][^>]*>([\s\S]*?)<\/td>/)?.[1];
+    const preacher = tr.match(/<td class=["'][^"']*\bpreacher["'][^>]*>([\s\S]*?)<\/td>/)?.[1];
     if (!date || !title || !passage || !decode(passage)) continue;
     rows.push({
       wrId: Number(title[1]),
@@ -130,6 +132,47 @@ export function koreanPassageToRefs(label: string): string[] {
     if (g.ch !== g.ch2) return `${g.book} ${g.ch}:${g.v1}-${g.ch2}:${g.v2}`;
     return g.v1 === g.v2 ? `${g.book} ${g.ch}:${g.v1}` : `${g.book} ${g.ch}:${g.v1}-${g.v2}`;
   });
+}
+
+// English book names as Ordinary writes them → the Korean name koreanPassageToRefs reads.
+const KOREAN_OF: Record<string, string> = Object.fromEntries(
+  Object.entries(BOOKS).map(([ko, en]) => [en, ko]).concat([["Psalms", "시편"], ["Song of Songs", "아가"]]),
+);
+
+/** "Matthew 1:18-25" / "1 John 2:1" / "Psalms 23" → this app's passageRefs (same rules as Korean). */
+export function englishPassageToRefs(label: string): string[] {
+  const names = Object.keys(KOREAN_OF).sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(`\\b(${names.map((n) => n.replace(/ /g, "\\s+")).join("|")})\\s*(?=\\d)`, "g");
+  const korean = label.replace(pattern, (m: string, name: string) => `${KOREAN_OF[name.replace(/\s+/g, " ")]} `);
+  if (korean === label) throw new Error(`no book in: ${label}`);
+  return koreanPassageToRefs(korean.replace(/\s*(&|and)\s*/g, ", "));
+}
+
+/**
+ * "Ordinary Sunday Sermon | Matthew 1:18-25 | Pastor Joseph Lee" → passage + preacher. Null when the
+ * title carries no passage (a special service, a testimony).
+ */
+export function parseOrdinarySermonTitle(title: string): { passage: string; refs: string[]; preacher: string | null } | null {
+  const parts = title.split("|").map((s) => s.trim());
+  for (const part of parts) {
+    try {
+      const refs = englishPassageToRefs(part);
+      const preacher = parts.find((p) => /pastor|director|rev\.?|elder|minister/i.test(p)) ?? null;
+      return { passage: part, refs, preacher };
+    } catch {
+      // not the passage part
+    }
+  }
+  return null;
+}
+
+/** The Sunday a video posted at `iso` belongs to (Pacific): that day if Sunday, else the Sunday before. */
+export function sundayOf(iso: string): string {
+  const ymd = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(new Date(iso));
+  const [y, m, d] = ymd.split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1, d));
+  t.setUTCDate(t.getUTCDate() - t.getUTCDay());
+  return t.toISOString().slice(0, 10);
 }
 
 /** The Sunday this Saturday-night/Sunday-morning run is for: today if Sunday, else the next Sunday. */

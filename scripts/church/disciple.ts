@@ -6,7 +6,11 @@
 //
 // No Claude here. Exit 0 = this Sunday is ready (now or already), 3 = the board doesn't have it yet.
 // Usage: npx tsx --env-file=.env.local scripts/church/disciple.ts [--date YYYY-MM-DD]
-import { eq } from "drizzle-orm";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { churchWeeks } from "@/db/schema";
 import { dateStringInTimezone } from "@/lib/date";
@@ -19,21 +23,52 @@ const UA =
 
 const log = (...a: unknown[]) => console.log(new Date().toISOString().slice(5, 16), "disciple", ...a);
 
+const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+
+// Plain fetch first; if the church's firewall turns it away, a real (headless) Chrome reads the
+// page instead (2026-12-21 user: "루프가 크롬으로 접속해도 문제 생겨? 암튼 해봐"). That Chrome has its
+// own throwaway profile and quits by itself after printing the page — nothing is left running
+// (CONTROL_TOWER.md 5).
+async function readBoard(): Promise<string> {
+  const res = await fetch(DISCIPLE_BOARD_URL, { headers: { "User-Agent": UA, "Accept-Language": "ko,en;q=0.8" } }).catch(
+    () => null,
+  );
+  if (res?.ok) {
+    const html = await res.text();
+    if (parseSermonBoard(html).length) return html;
+  }
+  log(`plain fetch ${res?.status ?? "failed"} — reading with headless Chrome`);
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), "wordflow-chrome-"));
+  try {
+    const out = spawnSync(
+      CHROME,
+      ["--headless=new", "--disable-gpu", "--no-first-run", `--user-data-dir=${profile}`, "--dump-dom", DISCIPLE_BOARD_URL],
+      { encoding: "utf8", timeout: 90_000, maxBuffer: 20 * 1024 * 1024 },
+    );
+    if (out.status !== 0 || !out.stdout) throw new Error(`chrome ${out.status}: ${out.stderr?.slice(0, 200)}`);
+    return out.stdout;
+  } finally {
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const sunday = args.includes("--date")
     ? args[args.indexOf("--date") + 1]
     : upcomingSunday(dateStringInTimezone("America/Los_Angeles"));
 
-  const [have] = await db.select().from(churchWeeks).where(eq(churchWeeks.sundayDate, sunday)).limit(1);
+  const [have] = await db
+    .select()
+    .from(churchWeeks)
+    .where(and(eq(churchWeeks.church, "disciple"), eq(churchWeeks.sundayDate, sunday)))
+    .limit(1);
   if (have) {
     log(`have ${sunday} ${have.passageLabel}`);
     process.exit(0);
   }
 
-  const res = await fetch(DISCIPLE_BOARD_URL, { headers: { "User-Agent": UA, "Accept-Language": "ko,en;q=0.8" } });
-  if (!res.ok) throw new Error(`board ${res.status}`);
-  const rows = parseSermonBoard(await res.text());
+  const rows = parseSermonBoard(await readBoard());
   if (!rows.length) throw new Error("board parsed to nothing — page layout changed?");
   const row = rows.find((r) => r.date === sunday);
   if (!row) {

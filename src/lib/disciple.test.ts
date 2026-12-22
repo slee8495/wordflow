@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { koreanPassageToRefs, parseSermonBoard, upcomingSunday } from "./disciple";
+import { koreanPassageToRefs, parseOrdinarySermonTitle, parseSermonBoard, sundayOf, upcomingSunday } from "./disciple";
 
 const ROW = (date: string, wr: number, title: string, bible: string, who: string) => `
 				<tr>
@@ -46,6 +46,28 @@ describe("koreanPassageToRefs", () => {
 
   it("refuses what it can't read", () => {
     expect(() => koreanPassageToRefs("성탄 특별 예배")).toThrow();
+  });
+});
+
+describe("parseOrdinarySermonTitle", () => {
+  it.each([
+    ["Ordinary Sunday Sermon | Matthew 1:18-25 | Pastor Joseph Lee", ["Matthew 1:18-25"], "Pastor Joseph Lee"],
+    ["Ordinary Sunday Sermon | 1 John 2:1 | Pastor Joseph Lee", ["1 John 2:1"], "Pastor Joseph Lee"],
+    ["Ordinary Sunday Sermon | Luke 7:36-50 | Director David Cho", ["Luke 7:36-50"], "Director David Cho"],
+    ["Ordinary Sunday Sermon | Colossians 1:9-14 | Pastor Joseph Lee", ["Colossians 1:9-14"], "Pastor Joseph Lee"],
+    ["Ordinary Sunday Sermon | Psalms 23 | Pastor David Yoon", ["Psalm 23"], "Pastor David Yoon"],
+    ["Show Me Your Glory | Ordinary Sermon | Pastor David Yoon", null, null],
+  ])("%s", (title, refs, preacher) => {
+    const got = parseOrdinarySermonTitle(title);
+    expect(got?.refs ?? null).toEqual(refs);
+    if (got) expect(got.preacher).toBe(preacher);
+  });
+});
+
+describe("sundayOf", () => {
+  it("puts a Monday-morning upload on the Sunday before", () => {
+    expect(sundayOf("2026-12-21T18:00:19Z")).toBe("2026-12-20");
+    expect(sundayOf("2026-12-20T18:00:00Z")).toBe("2026-12-20");
   });
 });
 

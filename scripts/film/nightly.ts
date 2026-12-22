@@ -36,7 +36,7 @@ import { fetchNltPassage } from "@/lib/bible";
 import { spellOutKoreanNumbers } from "@/lib/koreanNumbers";
 import { formatPassageRefKorean } from "@/lib/passageRef";
 import { POSE_RULE, sceneProblems } from "@/lib/filmPose";
-import { dateStringInTimezone, shiftDateString } from "@/lib/date";
+import { dateStringInTimezone } from "@/lib/date";
 import { DISCIPLE_SEASON } from "@/lib/disciple";
 import { churchAudienceProfileIds, notify, operatorProfileId } from "@/lib/notify";
 
@@ -72,24 +72,22 @@ async function operatorProfile() {
   return row.profile;
 }
 
-// 디사이플교회 this week (2026-12-21 user: "일요일 새벽 루프때 이거 먼저 작업하고 나머지"): the newest
-// Sunday that is today or later, or passed less than a week ago — its film stays until the next one.
-export async function currentChurchWeek(): Promise<ChurchWeek | null> {
-  const since = shiftDateString(dateStringInTimezone("America/Los_Angeles"), -6);
-  const [week] = await db
-    .select()
-    .from(churchWeeks)
-    .where(sql`${churchWeeks.sundayDate} >= ${since}`)
-    .orderBy(desc(churchWeeks.sundayDate))
-    .limit(1);
-  return week ?? null;
-}
+// 교회 (2026-12-21 user: "일요일 새벽 루프때 이거 먼저 작업하고 나머지"): each service keeps one row —
+// this week's 디사이플 한어 예배 passage and the latest Ordinary sermon passage — and their films stay
+// until the next week's row replaces them. 한어 예배 first: it's the one needed Sunday morning.
+export type ChurchGroup = { week: ChurchWeek; items: CurriculumItem[] };
 
-export async function churchTargets(week: ChurchWeek | null): Promise<CurriculumItem[]> {
-  if (!week?.passages.length) return [];
-  const ids = week.passages.map((p) => p.curriculumItemId);
-  const items = await db.select().from(curriculumItems).where(inArray(curriculumItems.id, ids));
-  return ids.map((id) => items.find((i) => i.id === id)).filter((i): i is CurriculumItem => !!i);
+export async function churchGroups(): Promise<ChurchGroup[]> {
+  const weeks = await db.select().from(churchWeeks);
+  weeks.sort((a, b) => (a.church === "disciple" ? 0 : 1) - (b.church === "disciple" ? 0 : 1));
+  const out: ChurchGroup[] = [];
+  for (const week of weeks) {
+    const ids = week.passages.map((p) => p.curriculumItemId);
+    if (!ids.length) continue;
+    const items = await db.select().from(curriculumItems).where(inArray(curriculumItems.id, ids));
+    out.push({ week, items: ids.map((id) => items.find((i) => i.id === id)).filter((i): i is CurriculumItem => !!i) });
+  }
+  return out;
 }
 
 export async function computeTargets(): Promise<CurriculumItem[]> {
@@ -449,6 +447,23 @@ async function purge(keepIds: number[], dry: boolean) {
       .where(eq(films.id, f.id));
     fs.rmSync(path.join(WORK, String(f.curriculumItemId)), { recursive: true, force: true });
   }
+  // Church films aren't kept at all once their week is replaced ("계속 저장 안해도 되. 그냥 덮어쓰면
+  // 되") — not even the script, unlike curriculum films that come round again.
+  const oldChurch = await db
+    .select({ id: films.id, itemId: films.curriculumItemId })
+    .from(films)
+    .innerJoin(curriculumItems, eq(curriculumItems.id, films.curriculumItemId))
+    .where(
+      and(
+        eq(curriculumItems.season, DISCIPLE_SEASON),
+        eq(films.status, "archived"),
+        ...(keepIds.length ? [notInArray(films.curriculumItemId, keepIds)] : []),
+      ),
+    );
+  for (const f of oldChurch) {
+    log(`delete  church film item ${f.itemId}`);
+    if (!dry) await db.delete(films).where(eq(films.id, f.id));
+  }
 }
 
 async function main() {
@@ -460,16 +475,14 @@ async function main() {
   const force = !!only && args.includes("--force");
 
   let targets: CurriculumItem[];
-  let week: ChurchWeek | null = null;
-  let church: CurriculumItem[] = [];
+  let groups: ChurchGroup[] = [];
   let regular: CurriculumItem[] = [];
   if (only) {
     targets = await db.select().from(curriculumItems).where(inArray(curriculumItems.id, [only]));
   } else {
-    // This week's Disciple passage(s) go first, so a Sunday-morning run has them ready before
-    // anything else is drawn.
-    week = await currentChurchWeek();
-    church = await churchTargets(week);
+    // Church passages go first, so a Sunday-morning run has them ready before anything else.
+    groups = await churchGroups();
+    const church = groups.flatMap((g) => g.items);
     regular = (await computeTargets()).filter((r) => !church.some((c) => c.id === r.id));
     targets = [...church, ...regular];
   }
@@ -487,9 +500,9 @@ async function main() {
       retry.push(item);
       log(`FAILED  ${item.passageRef}:`, e instanceof Error ? e.message : e);
     }
-    // The Sunday notice goes out as soon as the church films are done, not after the whole night.
-    if (church.length && item.id === church[church.length - 1].id && !retry.some((r) => church.includes(r))) {
-      await tellChurch(week, church, dry);
+    // A church notice goes out as soon as its films are done, not after the whole night.
+    for (const g of groups) {
+      if (item.id === g.items[g.items.length - 1]?.id && !retry.some((r) => g.items.includes(r))) await tellChurch(g, dry);
     }
   }
   const failedItems: CurriculumItem[] = [];
@@ -503,7 +516,7 @@ async function main() {
     }
   }
   if (!only) {
-    await tellChurch(week, church, dry);
+    for (const g of groups) await tellChurch(g, dry);
     await purge(targets.map((t) => t.id), dry);
     await tellFilms(regular, drawn, failedItems, dry);
   }
@@ -524,20 +537,25 @@ async function readyIds(items: CurriculumItem[]): Promise<Set<number>> {
 const ko = (it: CurriculumItem) => formatPassageRefKorean(it.passageRef);
 const span = (list: CurriculumItem[]) => (list.length > 1 ? `${ko(list[0])} ~ ${ko(list[list.length - 1])}` : ko(list[0]));
 
-// "일요일 아침에 디사이플 해당설교 구절 말씀 됐는지" — once per Sunday.
-async function tellChurch(week: ChurchWeek | null, church: CurriculumItem[], dry: boolean) {
-  if (dry || !week || week.notifiedAt || !church.length) return;
-  const ready = await readyIds(church);
-  const allFilmed = church.every((c) => ready.has(c.id));
+// "일요일 아침에 디사이플 해당설교 구절 말씀 됐는지" — once per week per service.
+async function tellChurch({ week, items }: ChurchGroup, dry: boolean) {
+  if (dry || week.notifiedAt || !items.length) return;
+  const ready = await readyIds(items);
+  const allFilmed = items.every((c) => ready.has(c.id));
   const today = dateStringInTimezone("America/Los_Angeles");
-  const when = week.sundayDate === today ? "오늘" : "이번 주일";
+  const ordinary = week.church === "ordinary";
+  const when = week.sundayDate === today ? "오늘" : week.sundayDate > today ? "이번 주일" : "지난 주일";
   await notify(await churchAudienceProfileIds(), {
-    kind: "disciple",
-    title: `⛪ ${when} 디사이플 말씀이 준비됐어요`,
+    kind: ordinary ? "ordinary" : "disciple",
+    title: ordinary ? `🎧 Ordinary 설교 본문 영상이 준비됐어요` : `⛪ ${when} 디사이플 말씀이 준비됐어요`,
     body:
-      `${week.passageLabel} · ${week.sermonTitle}` +
-      (allFilmed ? "\n영상으로 미리 보고 예배 드리세요." : "\n영상은 아직이라, 본문·배경·적용을 글로 먼저 볼 수 있어요."),
-    url: "/church",
+      `${week.passageLabel}${ordinary ? (week.preacher ? ` · ${week.preacher}` : "") : ` · ${week.sermonTitle}`}` +
+      (allFilmed
+        ? ordinary
+          ? "\n영상으로 본문을 보고 설교를 들어 보세요."
+          : "\n영상으로 미리 보고 예배 드리세요."
+        : "\n영상은 아직이라, 본문·배경·적용을 글로 먼저 볼 수 있어요."),
+    url: ordinary ? "/church#ordinary" : "/church",
   }).catch((e) => log("  notify failed", String(e)));
   await db.update(churchWeeks).set({ notifiedAt: new Date() }).where(eq(churchWeeks.id, week.id));
   week.notifiedAt = new Date();

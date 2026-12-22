@@ -3,11 +3,20 @@ import { db } from "@/db";
 import { churchWeeks, curriculumItems, type ChurchPassage, type CurriculumItem } from "@/db/schema";
 import { generateFreshContent } from "./generateReading";
 import { testamentForBook } from "./bibleBooks";
-import { DISCIPLE_ORDER_BASE, DISCIPLE_SEASON, koreanPassageToRefs, type SermonRow } from "./disciple";
+import { DISCIPLE_ORDER_BASE, DISCIPLE_SEASON, koreanPassageToRefs } from "./disciple";
 
-// The curriculum_items row a Disciple passage lives under — outside the rotation (season set,
-// orderIndex 200000+), reused if the church preaches the same passage again.
-async function discipleItem(passageRef: string): Promise<CurriculumItem> {
+export type Church = "disciple" | "ordinary";
+export type ChurchSermon = {
+  date: string; // the Sunday, YYYY-MM-DD
+  title: string;
+  passage: string; // as the church wrote it
+  preacher: string | null;
+  refs?: string[]; // already-parsed passageRefs (Ordinary); otherwise read from the Korean `passage`
+};
+
+// The curriculum_items row a church passage lives under — outside the rotation (season "disciple"
+// for both services, orderIndex 200000+), reused if the same passage comes round again.
+async function churchItem(passageRef: string): Promise<CurriculumItem> {
   const [found] = await db
     .select()
     .from(curriculumItems)
@@ -24,7 +33,7 @@ async function discipleItem(passageRef: string): Promise<CurriculumItem> {
     .insert(curriculumItems)
     .values({
       orderIndex: Math.max(DISCIPLE_ORDER_BASE, (top ?? DISCIPLE_ORDER_BASE - 1) + 1),
-      theme: "디사이플교회 주일 말씀",
+      theme: "교회 주일 말씀",
       book: canonical,
       passageRef,
       testament: testamentForBook(canonical) ?? "new",
@@ -35,18 +44,18 @@ async function discipleItem(passageRef: string): Promise<CurriculumItem> {
 }
 
 /**
- * Turns one Sunday's board row into the Today-style content (Korean passage, 배경, 적용) — the same
- * generator the Today tab uses — and saves it. Idempotent per Sunday: a row whose passage didn't
- * change is returned as is.
+ * Turns one Sunday's sermon into the Today-style content (Korean passage, 배경, 적용) — the same
+ * generator the Today tab uses — and saves it as that service's only row, replacing last week's.
+ * A row already holding this Sunday's same passage is returned as is.
  */
-export async function prepareDiscipleWeek(row: SermonRow, sourceUrl: string | null) {
-  const [existing] = await db.select().from(churchWeeks).where(eq(churchWeeks.sundayDate, row.date)).limit(1);
-  if (existing && existing.passageLabel === row.passage) return existing;
+export async function prepareChurchWeek(church: Church, sermon: ChurchSermon, sourceUrl: string | null) {
+  const [existing] = await db.select().from(churchWeeks).where(eq(churchWeeks.church, church)).limit(1);
+  if (existing && existing.sundayDate === sermon.date && existing.passageLabel === sermon.passage) return existing;
 
-  const refs = koreanPassageToRefs(row.passage);
+  const refs = sermon.refs ?? koreanPassageToRefs(sermon.passage);
   const passages: ChurchPassage[] = [];
   for (const ref of refs) {
-    const item = await discipleItem(ref);
+    const item = await churchItem(ref);
     const c = await generateFreshContent(item);
     passages.push({
       curriculumItemId: item.id,
@@ -65,18 +74,20 @@ export async function prepareDiscipleWeek(row: SermonRow, sourceUrl: string | nu
     });
   }
   const values = {
-    sundayDate: row.date,
-    sermonTitle: row.title,
-    preacher: row.preacher,
-    passageLabel: row.passage,
+    church,
+    sundayDate: sermon.date,
+    sermonTitle: sermon.title,
+    preacher: sermon.preacher,
+    passageLabel: sermon.passage,
     sourceUrl,
     passages,
+    notifiedAt: null,
     updatedAt: new Date(),
   };
   const [saved] = await db
     .insert(churchWeeks)
     .values(values)
-    .onConflictDoUpdate({ target: churchWeeks.sundayDate, set: { ...values, notifiedAt: null } })
+    .onConflictDoUpdate({ target: churchWeeks.church, set: values })
     .returning();
   return saved;
 }

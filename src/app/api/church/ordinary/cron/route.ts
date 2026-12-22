@@ -2,12 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { get, put } from "@vercel/blob";
 import { db } from "@/db";
-import { ordinaryMedia } from "@/db/schema";
+import { churchWeeks, ordinaryMedia } from "@/db/schema";
+import { prepareChurchWeek } from "@/lib/church";
 import { dateStringInTimezone, shiftDateString } from "@/lib/date";
+import { parseOrdinarySermonTitle, sundayOf } from "@/lib/disciple";
 import { churchAudienceProfileIds, notify } from "@/lib/notify";
-import { newestOrdinary, type OrdinaryKind } from "@/lib/ordinary";
+import { newestOrdinary, youtubeUrl, type OrdinaryKind, type OrdinaryVideo } from "@/lib/ordinary";
 
-export const maxDuration = 60;
+// Writing the sermon passage's 배경·적용 takes a minute or two.
+export const maxDuration = 300;
 
 // Pinged every 15 minutes with the morning-reminder cron (.github/workflows/morning-reminder-cron.yml).
 // 2026-12-21 user: "일요일 저녁부터 돌다가 링크 찾아서 우리 앱에 넣으면 그다음 일요일에 다시 찾을 때까지
@@ -47,6 +50,23 @@ async function readGate(): Promise<{ week: string } | null> {
   }
 }
 
+// Makes sure the Ordinary church_weeks row is this sermon's passage. False if it had to be made and
+// failed, so the next hourly ping tries again; true when the title has no passage to make.
+async function prepareOrdinaryPassage(v: OrdinaryVideo): Promise<boolean> {
+  const parsed = parseOrdinarySermonTitle(v.title);
+  if (!parsed) return true;
+  const sunday = sundayOf(v.publishedAt);
+  const [have] = await db.select().from(churchWeeks).where(eq(churchWeeks.church, "ordinary")).limit(1);
+  if (have?.sundayDate === sunday && have.passageLabel === parsed.passage) return true;
+  if (have && have.sundayDate > sunday) return true; // never go backwards
+  await prepareChurchWeek(
+    "ordinary",
+    { date: sunday, title: "Ordinary Sunday Sermon", passage: parsed.passage, preacher: parsed.preacher, refs: parsed.refs },
+    youtubeUrl(v.videoId),
+  );
+  return true;
+}
+
 export async function GET(req: NextRequest) {
   if (req.headers.get("authorization") !== `Bearer ${process.env.CRON_SECRET}`) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -62,11 +82,15 @@ export async function GET(req: NextRequest) {
 
   const changed: string[] = [];
   let sermonThisWeek = false;
+  let passageReady = true;
   for (const kind of ["sermon", "worship"] as OrdinaryKind[]) {
     const v = await newestOrdinary(kind).catch(() => null);
     if (!v) continue;
     if (kind === "sermon") {
       sermonThisWeek = new Intl.DateTimeFormat("en-CA", { timeZone: TZ }).format(new Date(v.publishedAt)) >= week;
+      // 2026-12-21 user: "월요일에 Ordinary 에서 올라오는 설교 본문도 한어 예배처럼 똑같이" — the passage in
+      // the video's title gets the same 본문·배경·적용 now, and its film in the next 02:00 Mac run.
+      passageReady = await prepareOrdinaryPassage(v).catch(() => false);
     }
     const [have] = await db.select().from(ordinaryMedia).where(eq(ordinaryMedia.kind, kind)).limit(1);
     if (have?.videoId === v.videoId) continue;
@@ -77,12 +101,12 @@ export async function GET(req: NextRequest) {
     await notify(await churchAudienceProfileIds(), {
       kind: "ordinary",
       title: kind === "sermon" ? "🎧 Ordinary 이번 주 설교가 올라왔어요" : "🎵 Ordinary 새 찬양이 올라왔어요",
-      body: v.title,
+      body: kind === "sermon" ? `${v.title}\n본문·배경·적용은 지금, 본문 영상은 내일 새벽에 준비돼요.` : v.title,
       url: "/church#ordinary",
     }).catch(() => {});
   }
 
-  if (sermonThisWeek) {
+  if (sermonThisWeek && passageReady) {
     await put(GATE, JSON.stringify({ week }), {
       access: "private",
       addRandomSuffix: false,

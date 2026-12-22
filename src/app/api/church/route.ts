@@ -1,5 +1,4 @@
 import { NextResponse } from "next/server";
-import { desc } from "drizzle-orm";
 import { db } from "@/db";
 import { churchWeeks, ordinaryMedia } from "@/db/schema";
 import { authErrorResponse, requireEntitledProfile } from "@/lib/authProfile";
@@ -14,8 +13,19 @@ export async function GET() {
     if (!profile.userId || !(await isChurchMember(profile.userId))) {
       return NextResponse.json({ error: "not available" }, { status: 403 });
     }
-    const [week] = await db.select().from(churchWeeks).orderBy(desc(churchWeeks.sundayDate)).limit(1);
+    const weeks = await db.select().from(churchWeeks);
     const media = await db.select().from(ordinaryMedia);
+    const shape = (w: (typeof weeks)[number] | undefined) =>
+      w
+        ? {
+            sundayDate: w.sundayDate,
+            sermonTitle: w.sermonTitle,
+            preacher: w.preacher,
+            passageLabel: w.passageLabel,
+            sourceUrl: w.sourceUrl,
+            passages: w.passages,
+          }
+        : null;
     const pick = (kind: string) => {
       const m = media.find((x) => x.kind === kind);
       return m
@@ -23,17 +33,13 @@ export async function GET() {
         : null;
     };
     return NextResponse.json({
-      week: week
-        ? {
-            sundayDate: week.sundayDate,
-            sermonTitle: week.sermonTitle,
-            preacher: week.preacher,
-            passageLabel: week.passageLabel,
-            sourceUrl: week.sourceUrl,
-            passages: week.passages,
-          }
-        : null,
-      ordinary: { sermon: pick("sermon"), worship: pick("worship") },
+      week: shape(weeks.find((w) => w.church === "disciple")),
+      ordinary: {
+        sermon: pick("sermon"),
+        worship: pick("worship"),
+        // The Ordinary sermon's passage, made the same way as the 한어 예배 one.
+        week: shape(weeks.find((w) => w.church === "ordinary")),
+      },
     });
   } catch (err) {
     const authResponse = authErrorResponse(err);
