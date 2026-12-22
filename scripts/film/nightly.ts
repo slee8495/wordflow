@@ -20,12 +20,25 @@ import path from "node:path";
 import { and, desc, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import { del, put } from "@vercel/blob";
 import { db } from "@/db";
-import { curriculumItems, films, profiles, readings, users, type CurriculumItem, type FilmScript } from "@/db/schema";
+import {
+  churchWeeks,
+  curriculumItems,
+  films,
+  profiles,
+  readings,
+  users,
+  type ChurchWeek,
+  type CurriculumItem,
+  type FilmScript,
+} from "@/db/schema";
 import { peekCurrentCurriculumItem } from "@/lib/generateReading";
 import { fetchNltPassage } from "@/lib/bible";
 import { spellOutKoreanNumbers } from "@/lib/koreanNumbers";
 import { formatPassageRefKorean } from "@/lib/passageRef";
 import { POSE_RULE, sceneProblems } from "@/lib/filmPose";
+import { dateStringInTimezone } from "@/lib/date";
+import { DISCIPLE_SEASON } from "@/lib/disciple";
+import { churchAudienceProfileIds, notify, operatorProfileId } from "@/lib/notify";
 
 // How many readings past the current one to keep filmed. 2026-11-25 the user tried 10, then went back
 // to 3: "10일치는 너무 무리인듯 하다 맥북한테도 … 부족하다 싶으면 그때 다시 늘리자".
@@ -57,6 +70,24 @@ async function operatorProfile() {
     .limit(1);
   if (!row) throw new Error("operator profile not found");
   return row.profile;
+}
+
+// 교회 (2026-12-21 user: "일요일 새벽 루프때 이거 먼저 작업하고 나머지"): each service keeps one row —
+// this week's 디사이플 한어 예배 passage and the latest Ordinary sermon passage — and their films stay
+// until the next week's row replaces them. 한어 예배 first: it's the one needed Sunday morning.
+export type ChurchGroup = { week: ChurchWeek; items: CurriculumItem[] };
+
+export async function churchGroups(): Promise<ChurchGroup[]> {
+  const weeks = await db.select().from(churchWeeks);
+  weeks.sort((a, b) => (a.church === "disciple" ? 0 : 1) - (b.church === "disciple" ? 0 : 1));
+  const out: ChurchGroup[] = [];
+  for (const week of weeks) {
+    const ids = week.passages.map((p) => p.curriculumItemId);
+    if (!ids.length) continue;
+    const items = await db.select().from(curriculumItems).where(inArray(curriculumItems.id, ids));
+    out.push({ week, items: ids.map((id) => items.find((i) => i.id === id)).filter((i): i is CurriculumItem => !!i) });
+  }
+  return out;
 }
 
 export async function computeTargets(): Promise<CurriculumItem[]> {
@@ -118,7 +149,19 @@ async function koreanStoryFor(item: CurriculumItem): Promise<string | null> {
     .from(readings)
     .where(eq(readings.curriculumItemId, item.id))
     .limit(1);
-  return r?.ko ?? null;
+  if (r?.ko) return r.ko;
+  if (item.season !== DISCIPLE_SEASON) return null;
+  // A Disciple Sunday passage keeps its Korean text on its church_weeks row.
+  const weeks = await db
+    .select({ passages: churchWeeks.passages })
+    .from(churchWeeks)
+    .orderBy(desc(churchWeeks.sundayDate))
+    .limit(20);
+  for (const w of weeks) {
+    const p = w.passages.find((x) => x.curriculumItemId === item.id);
+    if (p?.content.passageTextKoStory) return p.content.passageTextKoStory;
+  }
+  return null;
 }
 
 function claudeJson(prompt: string): unknown {
@@ -180,7 +223,7 @@ async function writeScript(item: CurriculumItem): Promise<FilmScript> {
       ? `This is the Korean narration, already shown in the app — use it EXACTLY, word for word, do not change it:\n${existingKo}`
       : `First translate the passage into natural, easy Korean story prose (쉬운성경 style, plain 평서체 '-다' endings, every verse included, nothing invented, faithful to the NLT):`,
     en ? `NLT text:\n${en}` : "",
-    `Then split that Korean narration, in order and without changing a single character, into consecutive scenes (one scene per ~2-4 sentences; 3 to 14 scenes). Concatenating every scene's "text" must give back the full narration.`,
+    `Then split that Korean narration, in order and without changing a single character, into consecutive scenes (one scene per ~2-4 sentences; ${item.season === DISCIPLE_SEASON ? "1 to 14 scenes — a passage of a verse or two may be a single scene" : "3 to 14 scenes"}). Concatenating every scene's "text" must give back the full narration.`,
     `For each scene write an English image prompt for a photorealistic still (an AI image model will render it): one concrete, filmable moment — who, where, action, light, camera framing. Historically accurate setting and costume for this book's era. Real people, never cartoon. Describe only what IS in the frame; never write "no X" (the image model adds anything you name). For laws, poetry or letters, show the people who lived them (a family, a farmer, a scribe, a congregation) rather than abstractions. Depict God only through light, fire, cloud or wind, never as a person. Keep violence implied, never gore. Keep recurring characters described consistently across scenes.`,
     POSE_RULE,
     `Reply with ONLY this JSON: {"title": "<Korean passage name · short Korean theme>", "scenes": [{"text": "<Korean narration for this scene>", "prompt": "<English image prompt>"}]}`,
@@ -190,7 +233,7 @@ async function writeScript(item: CurriculumItem): Promise<FilmScript> {
 
   const raw = claudeJson(prompt) as { title?: string; scenes?: { text?: string; prompt?: string }[] };
   const scenes = (raw.scenes ?? []).filter((s) => s.text?.trim() && s.prompt?.trim());
-  if (scenes.length < 2) throw new Error("script has too few scenes");
+  if (scenes.length < (item.season === DISCIPLE_SEASON ? 1 : 2)) throw new Error("script has too few scenes");
   const joined = norm(scenes.map((s) => s.text!).join(""));
   let texts = scenes.map((s) => s.text!.trim());
   if (existingKo && joined !== norm(existingKo)) {
@@ -335,25 +378,39 @@ async function render(item: CurriculumItem, script: FilmScript) {
 
 // ---------- main ----------
 
-async function makeFilm(item: CurriculumItem, allowClaude: boolean, dry: boolean, force = false) {
+// Returns true when a film was drawn (or re-drawn) by this call.
+async function makeFilm(item: CurriculumItem, allowClaude: boolean, dry: boolean, force = false): Promise<boolean> {
   const [film] = await db.select().from(films).where(eq(films.curriculumItemId, item.id)).limit(1);
   // A saved script written before the pose rule (2026-12-19) may still draw a kiss or a lying bow —
   // such a film is re-drawn even if it is ready (only the changed stills are regenerated).
   const needsPoseFix = !!film?.script.scenes.some((s) => sceneProblems(s).length);
-  if (film?.status === "ready" && film.videoUrl && !needsPoseFix && !force) return log(`ready   ${item.passageRef}`);
-  if (dry) return log(`todo    ${item.passageRef} (${film ? (needsPoseFix ? "pose fix" : "has script") : "needs script"})`);
+  if (film?.status === "ready" && film.videoUrl && !needsPoseFix && !force) {
+    log(`ready   ${item.passageRef}`);
+    return false;
+  }
+  if (dry) {
+    log(`todo    ${item.passageRef} (${film ? (needsPoseFix ? "pose fix" : "has script") : "needs script"})`);
+    return false;
+  }
 
   let script = film?.script;
   if (script && needsPoseFix) {
     if (!allowClaude) {
-      if (film?.status === "ready") return log(`ready   ${item.passageRef} (pose fix waits for Claude)`);
-      return log(`skip    ${item.passageRef} (pose fix needs Claude, not allowed this run)`);
+      log(
+        film?.status === "ready"
+          ? `ready   ${item.passageRef} (pose fix waits for Claude)`
+          : `skip    ${item.passageRef} (pose fix needs Claude, not allowed this run)`,
+      );
+      return false;
     }
     script = fixPoses(item, script);
     await db.update(films).set({ script, updatedAt: new Date() }).where(eq(films.curriculumItemId, item.id));
   }
   if (!script) {
-    if (!allowClaude) return log(`skip    ${item.passageRef} (needs a script, Claude not allowed this run)`);
+    if (!allowClaude) {
+      log(`skip    ${item.passageRef} (needs a script, Claude not allowed this run)`);
+      return false;
+    }
     log(`script  ${item.passageRef}`);
     script = await writeScript(item);
     await db
@@ -371,6 +428,7 @@ async function makeFilm(item: CurriculumItem, allowClaude: boolean, dry: boolean
   const old = [film?.videoUrl, film?.posterUrl].filter((u): u is string => !!u);
   if (old.length) await del(old).catch((e) => log("  blob delete failed", String(e)));
   log(`done    ${item.passageRef} ${Math.round(out.durationSec)}s`);
+  return true;
 }
 
 async function purge(keepIds: number[], dry: boolean) {
@@ -389,6 +447,23 @@ async function purge(keepIds: number[], dry: boolean) {
       .where(eq(films.id, f.id));
     fs.rmSync(path.join(WORK, String(f.curriculumItemId)), { recursive: true, force: true });
   }
+  // Church films aren't kept at all once their week is replaced ("계속 저장 안해도 되. 그냥 덮어쓰면
+  // 되") — not even the script, unlike curriculum films that come round again.
+  const oldChurch = await db
+    .select({ id: films.id, itemId: films.curriculumItemId })
+    .from(films)
+    .innerJoin(curriculumItems, eq(curriculumItems.id, films.curriculumItemId))
+    .where(
+      and(
+        eq(curriculumItems.season, DISCIPLE_SEASON),
+        eq(films.status, "archived"),
+        ...(keepIds.length ? [notInArray(films.curriculumItemId, keepIds)] : []),
+      ),
+    );
+  for (const f of oldChurch) {
+    log(`delete  church film item ${f.itemId}`);
+    if (!dry) await db.delete(films).where(eq(films.id, f.id));
+  }
 }
 
 async function main() {
@@ -400,10 +475,16 @@ async function main() {
   const force = !!only && args.includes("--force");
 
   let targets: CurriculumItem[];
+  let groups: ChurchGroup[] = [];
+  let regular: CurriculumItem[] = [];
   if (only) {
     targets = await db.select().from(curriculumItems).where(inArray(curriculumItems.id, [only]));
   } else {
-    targets = await computeTargets();
+    // Church passages go first, so a Sunday-morning run has them ready before anything else.
+    groups = await churchGroups();
+    const church = groups.flatMap((g) => g.items);
+    regular = (await computeTargets()).filter((r) => !church.some((c) => c.id === r.id));
+    targets = [...church, ...regular];
   }
   log("targets:", targets.map((t) => `${t.id}:${t.passageRef}`).join(", "));
 
@@ -411,26 +492,98 @@ async function main() {
   // same run instead of waiting a whole night — by then it may already have been read without
   // pictures (사사기 8장, 2026-12-07: "앞으로는 이렇게 누락되는 일 없게").
   const retry: CurriculumItem[] = [];
+  const drawn: CurriculumItem[] = [];
   for (const item of targets) {
     try {
-      await makeFilm(item, allowClaude, dry, force);
+      if (await makeFilm(item, allowClaude, dry, force)) drawn.push(item);
     } catch (e) {
       retry.push(item);
       log(`FAILED  ${item.passageRef}:`, e instanceof Error ? e.message : e);
     }
+    // A church notice goes out as soon as its films are done, not after the whole night.
+    for (const g of groups) {
+      if (item.id === g.items[g.items.length - 1]?.id && !retry.some((r) => g.items.includes(r))) await tellChurch(g, dry);
+    }
   }
-  let failed = 0;
+  const failedItems: CurriculumItem[] = [];
   for (const item of retry) {
     log(`retry   ${item.passageRef}`);
     try {
-      await makeFilm(item, allowClaude, dry, force);
+      if (await makeFilm(item, allowClaude, dry, force)) drawn.push(item);
     } catch (e) {
-      failed++;
+      failedItems.push(item);
       log(`FAILED  ${item.passageRef} (again):`, e instanceof Error ? e.message : e);
     }
   }
-  if (!only) await purge(targets.map((t) => t.id), dry);
-  process.exit(failed ? 1 : 0);
+  if (!only) {
+    for (const g of groups) await tellChurch(g, dry);
+    await purge(targets.map((t) => t.id), dry);
+    await tellFilms(regular, drawn, failedItems, dry);
+  }
+  process.exit(failedItems.length ? 1 : 0);
+}
+
+// ---------- the bell ----------
+
+async function readyIds(items: CurriculumItem[]): Promise<Set<number>> {
+  if (!items.length) return new Set();
+  const rows = await db
+    .select({ id: films.curriculumItemId })
+    .from(films)
+    .where(and(inArray(films.curriculumItemId, items.map((i) => i.id)), eq(films.status, "ready")));
+  return new Set(rows.map((r) => r.id));
+}
+
+const ko = (it: CurriculumItem) => formatPassageRefKorean(it.passageRef);
+const span = (list: CurriculumItem[]) => (list.length > 1 ? `${ko(list[0])} ~ ${ko(list[list.length - 1])}` : ko(list[0]));
+
+// "일요일 아침에 디사이플 해당설교 구절 말씀 됐는지" — once per week per service.
+async function tellChurch({ week, items }: ChurchGroup, dry: boolean) {
+  if (dry || week.notifiedAt || !items.length) return;
+  const ready = await readyIds(items);
+  const allFilmed = items.every((c) => ready.has(c.id));
+  const today = dateStringInTimezone("America/Los_Angeles");
+  const ordinary = week.church === "ordinary";
+  const when = week.sundayDate === today ? "오늘" : week.sundayDate > today ? "이번 주일" : "지난 주일";
+  await notify(await churchAudienceProfileIds(), {
+    kind: ordinary ? "ordinary" : "disciple",
+    title: ordinary ? `🎧 Ordinary 설교 본문 영상이 준비됐어요` : `⛪ ${when} 디사이플 말씀이 준비됐어요`,
+    body:
+      `${week.passageLabel}${ordinary ? (week.preacher ? ` · ${week.preacher}` : "") : ` · ${week.sermonTitle}`}` +
+      (allFilmed
+        ? ordinary
+          ? "\n영상으로 본문을 보고 설교를 들어 보세요."
+          : "\n영상으로 미리 보고 예배 드리세요."
+        : "\n영상은 아직이라, 본문·배경·적용을 글로 먼저 볼 수 있어요."),
+    url: ordinary ? "/church#ordinary" : "/church",
+  }).catch((e) => log("  notify failed", String(e)));
+  await db.update(churchWeeks).set({ notifiedAt: new Date() }).where(eq(churchWeeks.id, week.id));
+  week.notifiedAt = new Date();
+  log(`told    church ${week.sundayDate} (${allFilmed ? "filmed" : "text only"})`);
+}
+
+// "아침에 그림 끝났으면 오늘 어디부터 어디까지 그려졌는지. 몇일치 현재 available 한지" — only on mornings
+// something was drawn or failed.
+async function tellFilms(regular: CurriculumItem[], drawn: CurriculumItem[], failed: CurriculumItem[], dry: boolean) {
+  const newRegular = drawn.filter((d) => regular.some((r) => r.id === d.id));
+  const failedRegular = failed.filter((d) => regular.some((r) => r.id === d.id));
+  if (dry || (!newRegular.length && !failedRegular.length)) return;
+  const profileId = await operatorProfileId();
+  if (!profileId) return;
+  const ready = await readyIds(regular);
+  const readyList = regular.filter((r) => ready.has(r.id));
+  const lines = [
+    newRegular.length ? `새로 그린 영상: ${span(newRegular)} (${newRegular.length}편)` : null,
+    readyList.length ? `지금 볼 수 있는 영상: ${readyList.length}일치 (${span(readyList)})` : "지금 볼 수 있는 영상이 없어요.",
+    failedRegular.length ? `못 그린 것: ${failedRegular.map(ko).join(", ")} — 내일 새벽에 다시 해요.` : null,
+  ].filter(Boolean);
+  await notify([profileId], {
+    kind: "film",
+    title: newRegular.length ? `🎬 오늘 그림 완료 · ${span(newRegular)}` : "🎬 오늘 그림을 다 못 그렸어요",
+    body: lines.join("\n"),
+    url: "/",
+  }).catch((e) => log("  notify failed", String(e)));
+  log(`told    films (${newRegular.length} new, ${readyList.length} ready)`);
 }
 
 main().catch((e) => {

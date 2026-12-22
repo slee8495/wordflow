@@ -25,20 +25,54 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 trap 'rmdir "$LOCK" 2>/dev/null' EXIT
 
+# 디사이플교회 주일 본문 (2026-12-21 user: "일요일 새벽 루프때 이거 먼저"). Saturday and Sunday runs
+# read the church's sermon board first; once the coming Sunday's passage is up, the web app writes its
+# 배경·적용 and nightly.ts films it before anything else. No Claude in this step.
+DOW=$(TZ=America/Los_Angeles date +%u)  # 6 = Sat, 7 = Sun
+DISCIPLE=1
+if [ "$DOW" = 6 ] || [ "$DOW" = 7 ]; then
+  with_timeout 600 npx tsx --env-file=.env.local scripts/church/disciple.ts >> "$LOG" 2>&1
+  DISCIPLE=$?
+fi
+
+allow_claude() {
+  # Claude 로그인 토큰 — 키체인 로그인이 끊겨도 루프가 돈다. 파일이 없으면 그대로.
+  if [ -f "$HOME/.slstudio/claude_env" ]; then . "$HOME/.slstudio/claude_env"; fi
+  export FILM_ALLOW_CLAUDE=1
+  # 컨트롤 타워 예산 게이트 — 넘기라고 하면 이번 차례는 모델을 부르지 않는다(대본이 이미 있는 회분은 그대로 만든다). 타워가 없거나 고장이면 그냥 진행.
+  TOWER_GATE="$HOME/.slstudio/tower/gate"; if [ -x "$TOWER_GATE" ] && ! "$TOWER_GATE" wordflow-film; then log "control tower: no Claude this run"; export FILM_ALLOW_CLAUDE=0; fi
+}
+
+# Sunday, and the passage wasn't on the board at 02:00: look again every 30 minutes until 07:00. Once
+# it's up, film it straight away; if it never shows, the bell says so (--final).
+church_retry() {
+  [ "$DOW" = 7 ] && [ "$DISCIPLE" != 0 ] || return 0
+  while [ "$(TZ=America/Los_Angeles date +%H)" -lt 7 ]; do
+    sleep 1800
+    if with_timeout 600 npx tsx --env-file=.env.local scripts/church/disciple.ts >> "$LOG" 2>&1; then
+      DISCIPLE=0
+      allow_claude
+      with_timeout 7200 npx tsx --env-file=.env.local scripts/film/nightly.ts >> "$LOG" 2>&1
+      log "church re-run exited $?"
+      return 0
+    fi
+  done
+  with_timeout 600 npx tsx --env-file=.env.local scripts/church/disciple.ts --final >> "$LOG" 2>&1
+}
+
 # Nothing new to make → finish without touching Claude at all.
 PENDING=$(npx tsx --env-file=.env.local scripts/film/nightly.ts --dry 2>>"$LOG")
 echo "$PENDING" >> "$LOG"
 if ! echo "$PENDING" | grep -q "todo "; then
   npx tsx --env-file=.env.local scripts/film/nightly.ts >> "$LOG" 2>&1  # still archives passed films
-  log "nothing new"; exit 0
+  log "nothing new"
+  church_retry
+  exit 0
 fi
 
-# Claude 로그인 토큰 — 키체인 로그인이 끊겨도 루프가 돈다. 파일이 없으면 그대로.
-if [ -f "$HOME/.slstudio/claude_env" ]; then . "$HOME/.slstudio/claude_env"; fi
-export FILM_ALLOW_CLAUDE=1
-# 컨트롤 타워 예산 게이트 — 넘기라고 하면 이번 차례는 모델을 부르지 않는다(대본이 이미 있는 회분은 그대로 만든다). 타워가 없거나 고장이면 그냥 진행.
-TOWER_GATE="$HOME/.slstudio/tower/gate"; if [ -x "$TOWER_GATE" ] && ! "$TOWER_GATE" wordflow-film; then log "control tower: no Claude this run"; export FILM_ALLOW_CLAUDE=0; fi
+allow_claude
 
 # 하루 최대 6시간 (2026-12-07 회장: "하루 최대 6시간까지"). 02:00 시작 → 늦어도 08:00 끝.
 with_timeout 21600 npx tsx --env-file=.env.local scripts/film/nightly.ts >> "$LOG" 2>&1
 log "nightly exited $?"
+church_retry

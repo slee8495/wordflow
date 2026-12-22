@@ -47,6 +47,8 @@ type UserContextValue = {
   // not through this context.
   readingBookmark: ReadingBookmark | null;
   todayBookmark: TodayBookmark | null;
+  // Shows the 교회 tab (디사이플교회 Sunday passage + Ordinary) — the operator and their family plan.
+  church: boolean;
   signInWithGoogle: () => void;
   logout: () => void;
   // Onboarding action: claims an existing pre-auth profile by name, or creates a new one if that
@@ -65,6 +67,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
   const [plan, setPlan] = useState<PlanInfo | null>(null);
   const [readingBookmark, setReadingBookmark] = useState<ReadingBookmark | null>(null);
   const [todayBookmark, setTodayBookmark] = useState<TodayBookmark | null>(null);
+  const [church, setChurch] = useState(false);
   const [profileChecked, setProfileChecked] = useState(false);
 
   type MeResponse = {
@@ -73,6 +76,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     plan?: PlanInfo;
     readingBookmark?: ReadingBookmark | null;
     todayBookmark?: TodayBookmark | null;
+    church?: boolean;
   };
 
   const applyMeResponse = useCallback((data: MeResponse) => {
@@ -81,6 +85,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
     setPlan(ready ? (data.plan ?? null) : null);
     setReadingBookmark(ready ? (data.readingBookmark ?? null) : null);
     setTodayBookmark(ready ? (data.todayBookmark ?? null) : null);
+    setChurch(ready && data.church === true);
   }, []);
 
   const refreshPlan = useCallback(async () => {
@@ -95,6 +100,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
       setPlan(null);
       setReadingBookmark(null);
       setTodayBookmark(null);
+      setChurch(false);
       setProfileChecked(false);
       return;
     }
@@ -169,6 +175,7 @@ export function UserProvider({ children }: { children: React.ReactNode }) {
         plan,
         readingBookmark,
         todayBookmark,
+        church,
         signInWithGoogle,
         logout,
         claimOrCreateProfile,

@@ -19,3 +19,11 @@ jobs:
           curl --fail-with-body -sS \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
             "https://wordflow-jade.vercel.app/api/notifications/cron"
+      # Ordinary (EM) sermon/worship — the route itself only looks once an hour from Sunday 14:00 PT
+      # until this week's sermon is found, and answers instantly otherwise.
+      - name: Check for this week's Ordinary sermon and worship
+        if: always()
+        run: |
+          curl --fail-with-body -sS \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "https://wordflow-jade.vercel.app/api/church/ordinary/cron"

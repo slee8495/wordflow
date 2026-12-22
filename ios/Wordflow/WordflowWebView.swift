@@ -18,6 +18,8 @@ struct WordflowWebView: UIViewRepresentable {
         config.allowsInlineMediaPlayback = true
         // 위 설명 참고. 이게 낭독을 살린다.
         config.mediaTypesRequiringUserActionForPlayback = []
+        // 웹앱 → 앱: 알림 권한·아이콘 숫자 (PushBridge.swift).
+        config.userContentController.add(ScriptMessageProxy(), name: "wordflow")
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.uiDelegate = context.coordinator
@@ -26,6 +28,8 @@ struct WordflowWebView: UIViewRepresentable {
         // 설치된 앱처럼 굴게 한다. 위아래로 튕기면 사파리 티가 난다.
         webView.scrollView.bounces = false
         webView.load(URLRequest(url: Wordflow.homeURL))
+        // 알림을 눌러 앱이 켜졌으면 홈 대신 그 페이지가 열린다.
+        PushBridge.shared.attach(webView)
         return webView
     }
 
@@ -135,6 +139,10 @@ struct WordflowWebView: UIViewRepresentable {
             var top = root
             while let next = top.presentedViewController { top = next }
             top.present(sheet, animated: true)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            PushBridge.shared.deliverToken()
         }
 
         func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
