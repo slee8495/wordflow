@@ -155,7 +155,7 @@ function PassageBlock({ p, lang }: { p: ChurchPassage; lang: "ko" | "en" }) {
   );
 }
 
-function VideoCard({ label, media }: { label: string; media: Media }) {
+function VideoCard({ label, media, lang }: { label: string; media: Media; lang: "ko" | "en" }) {
   if (!media) return null;
   return (
     <a
@@ -175,7 +175,7 @@ function VideoCard({ label, media }: { label: string; media: Media }) {
         <p className="text-sm leading-snug text-[var(--ink)]">{media.title}</p>
         {media.publishedAt && (
           <p className="mt-1 text-xs text-[var(--ink-soft)]">
-            {new Intl.DateTimeFormat("ko-KR", { month: "long", day: "numeric", timeZone: "America/Los_Angeles" }).format(
+            {new Intl.DateTimeFormat(lang === "en" ? "en-US" : "ko-KR", { month: "long", day: "numeric", timeZone: "America/Los_Angeles" }).format(
               new Date(media.publishedAt),
             )}
           </p>
@@ -212,21 +212,28 @@ export default function ChurchPage() {
 
   if (status === "signedOut") return <LandingScreen />;
   if (name === null) return <AuthScreen />;
-  if (!church) return <p className="text-sm text-[var(--ink-soft)]">이 화면은 아직 열려 있지 않아요.</p>;
+  // Every label follows the app-language setting (2026-12-21 user: in English, "최신 찬양" stayed Korean).
+  const tr = (ko: string, en: string) => (uiLang === "en" ? en : ko);
+  if (!church) return <p className="text-sm text-[var(--ink-soft)]">{tr("이 화면은 아직 열려 있지 않아요.", "This page isn't open yet.")}</p>;
 
   const week = data?.week ?? null;
   const passages = week?.passages ?? [];
   const current = passages[Math.min(index, passages.length - 1)];
+  // The church writes its passage in Korean ("요한복음 8:12절"); in English show our own refs.
+  const label = (w: Week) =>
+    uiLang === "en" && w.passages.length ? w.passages.map((p) => formatPassageRefEnglish(p.passageRef)).join(", ") : w.passageLabel;
 
   return (
     <div className="flex flex-col gap-4">
       <section className="flex flex-col gap-1">
-        <p className="text-xs font-semibold tracking-wide text-[var(--clay-deep)]">⛪ 디사이플교회 주일 말씀</p>
+        <p className="text-xs font-semibold tracking-wide text-[var(--clay-deep)]">
+          ⛪ {tr("디사이플교회 주일 말씀", "Disciple Church · Sunday sermon")}
+        </p>
         {week ? (
           <>
             <h1 className="text-xl font-semibold text-[var(--ink)]">{week.sermonTitle}</h1>
             <p className="text-sm text-[var(--ink-soft)]">
-              {dateLabel(week.sundayDate, uiLang)} · {week.passageLabel}
+              {dateLabel(week.sundayDate, uiLang)} · {label(week)}
               {week.preacher ? ` · ${week.preacher}` : ""}
             </p>
           </>
@@ -234,12 +241,19 @@ export default function ChurchPage() {
           !error &&
           data && (
             <p className="text-sm text-[var(--ink-soft)]">
-              아직 이번 주일 본문이 없어요. 토요일에 교회 게시판에 올라오면 일요일 새벽에 준비해 둘게요.
+              {tr(
+                "아직 이번 주일 본문이 없어요. 토요일에 교회 게시판에 올라오면 일요일 새벽에 준비해 둘게요.",
+                "No passage for this Sunday yet. Once the church posts it on Saturday, it'll be ready early Sunday morning.",
+              )}
             </p>
           )
         )}
-        {!data && !error && <p className="text-sm text-[var(--ink-soft)]">불러오는 중…</p>}
-        {error && <p className="text-sm text-red-600 dark:text-red-400">불러오지 못했어요. 잠시 뒤 다시 열어 주세요.</p>}
+        {!data && !error && <p className="text-sm text-[var(--ink-soft)]">{tr("불러오는 중…", "Loading…")}</p>}
+        {error && (
+          <p className="text-sm text-red-600 dark:text-red-400">
+            {tr("불러오지 못했어요. 잠시 뒤 다시 열어 주세요.", "Couldn't load this. Please try again in a moment.")}
+          </p>
+        )}
       </section>
 
       {passages.length > 1 && (
@@ -265,11 +279,11 @@ export default function ChurchPage() {
           <p className="text-xs font-semibold tracking-wide text-[var(--clay-deep)]">🎧 Ordinary (EM)</p>
           {data.ordinary.sermon || data.ordinary.worship ? (
             <>
-              <VideoCard label="이번 주 설교" media={data.ordinary.sermon} />
+              <VideoCard label={tr("이번 주 설교", "This week's sermon")} media={data.ordinary.sermon} lang={uiLang} />
               {data.ordinary.week && (
                 <>
                   <p className="mt-2 text-sm text-[var(--ink-soft)]">
-                    설교 본문 · {data.ordinary.week.passageLabel}
+                    {tr("설교 본문", "Sermon passage")} · {label(data.ordinary.week)}
                     {data.ordinary.week.preacher ? ` · ${data.ordinary.week.preacher}` : ""}
                   </p>
                   {data.ordinary.week.passages.map((p) => (
@@ -277,11 +291,14 @@ export default function ChurchPage() {
                   ))}
                 </>
               )}
-              <VideoCard label="최신 찬양" media={data.ordinary.worship} />
+              <VideoCard label={tr("최신 찬양", "Latest worship")} media={data.ordinary.worship} lang={uiLang} />
             </>
           ) : (
             <p className="text-sm text-[var(--ink-soft)]">
-              일요일 오후부터 새 설교·찬양을 찾아요. 올라오면 🔔 로 알려 드려요.
+              {tr(
+                "일요일 오후부터 새 설교·찬양을 찾아요. 올라오면 🔔 로 알려 드려요.",
+                "New sermons and worship are checked from Sunday afternoon. You'll get a 🔔 when they're up.",
+              )}
             </p>
           )}
         </section>
