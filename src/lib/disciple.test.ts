@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { koreanPassageToRefs, parseOrdinarySermonTitle, parseSermonBoard, sundayOf, upcomingSunday } from "./disciple";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  findJuboPost,
+  juboImages,
+  koreanPassageToRefs,
+  parseOcrOutput,
+  parseOrdinarySermonTitle,
+  parseSermonBoard,
+  sermonFromBulletin,
+  sundayOf,
+  upcomingSunday,
+} from "./disciple";
 
 const ROW = (date: string, wr: number, title: string, bible: string, who: string) => `
 				<tr>
@@ -68,6 +80,32 @@ describe("sundayOf", () => {
   it("puts a Monday-morning upload on the Sunday before", () => {
     expect(sundayOf("2026-12-21T18:00:19Z")).toBe("2026-12-20");
     expect(sundayOf("2026-12-20T18:00:00Z")).toBe("2026-12-20");
+  });
+});
+
+describe("주보 board", () => {
+  it("finds the Sunday's post and reads the sermon off the cover's OCR", () => {
+    const list = `<a href='../bbs/board.php?bo_table=m6_8&wr_id=444526'>2026년 12월 27일</a>
+      <a href='../bbs/board.php?bo_table=m6_8&wr_id=444324'>2026년 12월 20일</a>`;
+    expect(findJuboPost(list, "2026-12-27")).toBe(444526);
+    expect(findJuboPost(list, "2027-01-03")).toBeNull();
+
+    const ocr = fs.readFileSync(path.join(__dirname, "__fixtures__/jubo-2026-12-27.ocr.txt"), "utf8");
+    expect(sermonFromBulletin(parseOcrOutput(ocr))).toEqual({
+      title: "안아주심",
+      passage: "신명기 1장 31절",
+      preacher: "고현종 목사",
+    });
+  });
+
+  it("lists the bulletin images", () => {
+    const html = `<img src="https://www.disciplecc.org/_data/disciplecc/file/m6_8/a_1.jpg" width='600'>
+      <img src="https://www.disciplecc.org/_data/disciplecc/file/m6_8/b_2.jpg">
+      <img src="https://disciplecc.org/_data/disciplecc/froala/m1_1/x.png">`;
+    expect(juboImages(html)).toEqual([
+      "https://www.disciplecc.org/_data/disciplecc/file/m6_8/a_1.jpg",
+      "https://www.disciplecc.org/_data/disciplecc/file/m6_8/b_2.jpg",
+    ]);
   });
 });
 
