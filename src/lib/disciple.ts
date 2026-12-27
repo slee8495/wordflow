@@ -175,6 +175,67 @@ export function sundayOf(iso: string): string {
   return t.toISOString().slice(0, 10);
 }
 
+// --- 주보 board (bo_table=m6_8) ---
+// 2026-12-27: the 주일설교 board still showed 12-20 on Sunday morning while the 주보 (posted Saturday
+// noon, "작성일 26-12-26 12:01") already had the passage on its cover. The 주보 is two images; the
+// loop reads them with macOS's own OCR (scripts/church/ocr.swift) and picks the passage off the cover.
+
+export const JUBO_BOARD_URL = "https://www.disciplecc.org/_chboard/bbs/board.php?bo_table=m6_8";
+
+/** The 주보 post for a Sunday: its title is "2026년 12월 27일". */
+export function findJuboPost(listHtml: string, sunday: string): number | null {
+  const [y, m, d] = sunday.split("-").map(Number);
+  const want = `${y}년 ${m}월 ${d}일`;
+  for (const a of listHtml.matchAll(/wr_id=(\d+)["'][^>]*>([^<]*)</g)) {
+    if (a[2].replace(/\s+/g, " ").trim() === want) return Number(a[1]);
+  }
+  return null;
+}
+
+/** Bulletin image URLs in a 주보 post, in order (cover side first). */
+export function juboImages(postHtml: string): string[] {
+  const urls = [...postHtml.matchAll(/<img[^>]+src=["']([^"']*\/_data\/[^"']*\/file\/m6_8\/[^"']+\.(?:jpe?g|png))["']/gi)].map((m) => m[1]);
+  return [...new Set(urls)];
+}
+
+export type OcrLine = { x: number; top: number; height: number; text: string };
+
+export function parseOcrOutput(out: string): OcrLine[] {
+  return out
+    .split("\n")
+    .map((l) => l.split("\t"))
+    .filter((p) => p.length >= 4)
+    .map(([x, top, height, ...t]) => ({ x: Number(x), top: Number(top), height: Number(height), text: t.join("\t").trim() }));
+}
+
+/**
+ * The cover's sermon: the passage line ("신명기 1장 31절"), the title (the biggest type on the cover),
+ * and the preacher (the "설교 …목사" line of the order of worship). Null if no passage is found.
+ */
+export function sermonFromBulletin(lines: OcrLine[]): { title: string; passage: string; preacher: string | null } | null {
+  const isPassage = (t: string) => {
+    if (!/\d\s*(장|편|:)/.test(t)) return false;
+    try {
+      koreanPassageToRefs(t);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const passageLine = lines.find((l) => isPassage(l.text));
+  if (!passageLine) return null;
+  const sameSide = lines.filter((l) => (l.x < 0.5) === (passageLine.x < 0.5) && l !== passageLine);
+  const title = sameSide
+    .filter((l) => l.top > passageLine.top && /[가-힣A-Za-z]/.test(l.text) && !/www\.|주후|\d{4}년/.test(l.text))
+    .sort((a, b) => b.height - a.height)[0];
+  const preacherLine = lines.find((l) => /^설\s*교\s+/.test(l.text));
+  return {
+    title: title?.text ?? "주일 설교",
+    passage: passageLine.text.replace(/\s+/g, " ").trim(),
+    preacher: preacherLine ? preacherLine.text.replace(/^설\s*교\s+/, "").trim() : null,
+  };
+}
+
 /** The Sunday this Saturday-night/Sunday-morning run is for: today if Sunday, else the next Sunday. */
 export function upcomingSunday(todayYmd: string): string {
   const [y, m, d] = todayYmd.split("-").map(Number);
