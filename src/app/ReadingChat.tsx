@@ -94,13 +94,7 @@ export function ReadingChat({ readingId, en }: { readingId: number; en: boolean 
             </li>
           ))}
         </ul>
-      ) : (
-        <p className="mt-1.5 text-xs text-[var(--ink-soft)]">
-          {en
-            ? "Ask a question, share what struck you, or pray it through — Claude on the Mac answers."
-            : "궁금한 점, 마음에 남은 구절, 삶에 적용할 점… 무엇이든 물어보세요. 맥의 Claude 가 답해요."}
-        </p>
-      )}
+      ) : null}
 
       {chat.waiting ? (
         <p className="mt-3 text-xs text-[var(--ink-soft)]">
