@@ -40,6 +40,16 @@ export function ReadingChat({ readingId, en }: { readingId: number; en: boolean 
     return () => clearInterval(t);
   }, [chat?.waiting, load]);
 
+  // 알림을 눌러 들어오면(/#reading-chat) 채팅창까지 내려 준다 — 처음 한 번만.
+  const box = useRef<HTMLElement>(null);
+  const loaded = !!chat;
+  useEffect(() => {
+    if (loaded && window.location.hash === "#reading-chat") {
+      box.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      history.replaceState(null, "", window.location.pathname);
+    }
+  }, [loaded]);
+
   const first = useRef(true);
   useEffect(() => {
     // 처음 불러올 때는 끌어내리지 않는다 — 말씀을 읽던 자리에서 화면이 튀지 않게.
@@ -49,6 +59,17 @@ export function ReadingChat({ readingId, en }: { readingId: number; en: boolean 
     }
     end.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [count]);
+
+  // 보고 있는 동안 답이 오면, 맥의 알림(notify)이 화면보다 조금 늦게 올 수 있어서
+  // 20초 뒤에 한 번 더 불러 그 알림을 읽음으로 돌린다 — 본 답 때문에 종에 1 이 남지 않게.
+  const replies = chat?.messages.filter((m) => m.role === "claude").length ?? 0;
+  const seen = useRef(replies);
+  useEffect(() => {
+    if (replies <= seen.current) return;
+    seen.current = replies;
+    const t = setTimeout(load, 20000);
+    return () => clearTimeout(t);
+  }, [replies, load]);
 
   async function send() {
     const input = text.trim();
@@ -73,7 +94,7 @@ export function ReadingChat({ readingId, en }: { readingId: number; en: boolean 
   if (hidden || !chat) return null;
 
   return (
-    <section className="rounded-xl border border-[var(--line)] bg-[var(--paper-raised)] p-4">
+    <section ref={box} id="reading-chat" className="scroll-mt-4 rounded-xl border border-[var(--line)] bg-[var(--paper-raised)] p-4">
       <h2 className="text-sm font-semibold text-[var(--ink)]">
         💬 {en ? "Talk about this passage" : "이 말씀으로 이야기하기"}
       </h2>

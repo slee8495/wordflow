@@ -433,7 +433,7 @@ export const appNotifications = pgTable("app_notifications", {
   profileId: integer("profile_id")
     .notNull()
     .references(() => profiles.id, { onDelete: "cascade" }),
-  kind: varchar("kind", { length: 32 }).notNull(), // "film" | "disciple" | "ordinary"
+  kind: varchar("kind", { length: 32 }).notNull(), // "film" | "disciple" | "ordinary" | "chat"
   title: text("title").notNull(),
   body: text("body").notNull(),
   url: text("url").notNull(),
