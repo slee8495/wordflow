@@ -463,3 +463,11 @@ export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
 export type FamilyMembership = typeof familyMemberships.$inferSelect;
 export type ReferralGrant = typeof referralGrants.$inferSelect;
 export type Film = typeof films.$inferSelect;
+
+// 오늘의 말씀 아래 Claude 채팅 — 대화 하나 = 한 줄(id "reading-<readings.id>"), 메시지·타워 상태를 jsonb 로.
+// Blob 저장소가 public 이라 비공개 대화는 여기 둔다. 만든 SQL: scripts/chat/createTable.sql
+export const readingChats = pgTable("reading_chats", {
+  id: varchar("id", { length: 64 }).primaryKey(),
+  data: jsonb("data").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
