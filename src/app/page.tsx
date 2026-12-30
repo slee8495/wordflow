@@ -10,6 +10,7 @@ import { ChevronButton, ChevronIcon } from "./ChevronIcon";
 import { AuthScreen } from "./AuthScreen";
 import { LandingScreen } from "./LandingScreen";
 import { PaywallScreen } from "./PaywallScreen";
+import { ReadingChat } from "./ReadingChat";
 import { usePlayback } from "./PlaybackProvider";
 import { useTimezone } from "./TimezoneProvider";
 import { useUiLanguage } from "./UiLanguageProvider";
@@ -21,6 +22,7 @@ const sectionSourceId = (id: string) => `today-${id}`;
 
 type WorshipLink = { title: string; url: string };
 type Reading = {
+  id: number;
   forDate: string;
   curriculumItemId: number;
   theme: string;
@@ -419,6 +421,8 @@ export default function Home() {
               </a>
             </Section>
           )}
+
+          <ReadingChat key={reading.id} readingId={reading.id} en={uiLang === "en"} />
 
           {isToday && index === readings.length - 1 && (
             <button
