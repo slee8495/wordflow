@@ -1,11 +1,13 @@
-import { get, put } from "@vercel/blob";
+import { eq } from "drizzle-orm";
+import { db } from "@/db";
+import { readingChats } from "@/db/schema";
 
 /**
  * 오늘의 말씀 아래 채팅 — SL Sports 의 글 아래 채팅과 같은 길로 돈다(2026-12-29 사용자: "SL sports 처럼").
  *
  *   이 앱 → 컨트롤 타워 sl-tower /api/remote (order_add · order_send, 타워 앱 키 TOWER_APP_KEY)
  *        → 맥 remote.py 가 claude_general 레포에서 Claude Code 세션을 돌리고 답을 inventory.orders 로 올림
- *        → 이 서버가 말씀의 대화(Blob `chats/<id>.json`)에 옮겨 담음(화면이 기다리는 동안 몇 초마다 확인)
+ *        → 이 서버가 말씀의 대화(DB reading_chats 한 줄)에 옮겨 담음(화면이 기다리는 동안 몇 초마다 확인)
  *
  * 모델 비용은 맥의 Claude 구독이다. 타워의 사용량 게이트·한 번에 하나 규칙을 그대로 따른다.
  * 말씀 하나 = 대화 하나 = 세션 하나. 첫 메시지에 그 말씀(본문 범위·주제·배경·메시지)을 실어 보낸다.
@@ -38,7 +40,6 @@ export type TowerOrder = {
   messages?: { role: "user" | "claude"; text: string; ts: number }[];
 };
 
-const blobPath = (id: string) => `chats/${id}.json`;
 export const readingChatId = (readingId: number) => `reading-${readingId}`;
 export const parseReadingChatId = (id: string): number | null => {
   const m = /^reading-(\d{1,12})$/.exec(id);
@@ -47,24 +48,20 @@ export const parseReadingChatId = (id: string): number | null => {
 
 export async function readChat(id: string): Promise<Chat | null> {
   try {
-    const r = await get(blobPath(id), { access: "private", useCache: false });
-    if (!r) return { id, messages: [] };
-    if (r.statusCode !== 200 || !r.stream) return null;
-    return JSON.parse(await new Response(r.stream).text());
+    const [row] = await db.select({ data: readingChats.data }).from(readingChats).where(eq(readingChats.id, id)).limit(1);
+    return row ? { ...(row.data as Chat), id } : { id, messages: [] };
   } catch (e) {
-    if (e instanceof Error && e.name === "BlobNotFoundError") return { id, messages: [] };
     console.error("[chat] read", e);
     return null;
   }
 }
 
 async function writeChat(chat: Chat) {
-  await put(blobPath(chat.id), JSON.stringify(chat), {
-    access: "private",
-    allowOverwrite: true,
-    addRandomSuffix: false,
-    contentType: "application/json",
-  });
+  const now = new Date();
+  await db
+    .insert(readingChats)
+    .values({ id: chat.id, data: chat, updatedAt: now })
+    .onConflictDoUpdate({ target: readingChats.id, set: { data: chat, updatedAt: now } });
 }
 
 function towerHeaders() {
