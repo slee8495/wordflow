@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("@vercel/blob", () => ({ get: vi.fn(), put: vi.fn() }));
+vi.mock("@/db", () => ({ db: {} }));
 
 import { applyOrders, marker, orderBody, parseReadingChatId, readingChatId, readingSubject, type Chat, type TowerOrder } from "./readingChat";
 
