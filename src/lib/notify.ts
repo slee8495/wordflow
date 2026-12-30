@@ -16,7 +16,7 @@ import { getWebPush } from "./webPush";
 // for the iPhone app — carrying the unread count as the number on the app icon. Used both by the
 // web app's routes and by the Mac loops (scripts/film, scripts/church), which load .env.local.
 
-export type Notice = { kind: "film" | "disciple" | "ordinary"; title: string; body: string; url: string };
+export type Notice = { kind: "film" | "disciple" | "ordinary" | "chat"; title: string; body: string; url: string };
 
 const KEEP_DAYS = 30;
 

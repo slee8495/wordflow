@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, like } from "drizzle-orm";
 import { db } from "@/db";
-import { curriculumItems, readings } from "@/db/schema";
+import { appNotifications, curriculumItems, readings } from "@/db/schema";
 import { AdminOnlyError, requireAdmin } from "@/lib/adminAuth";
 import { authErrorResponse, requireProfile } from "@/lib/authProfile";
+import { syncBadge } from "@/lib/notify";
 import { parseReadingChatId, publicChat, readChat, readingSubject, sendChat, syncChat } from "@/lib/readingChat";
 
 // 오늘의 말씀 아래 채팅(id "reading-<readings.id>"). 이 대화는 맥의 Claude 구독을 깨우므로
@@ -16,6 +17,10 @@ async function ownReading(id: string) {
   const profile = await requireProfile();
   const readingId = parseReadingChatId(id);
   if (readingId === null) return null;
+  return readingOf(profile.id, readingId);
+}
+
+async function readingOf(profileId: number, readingId: number) {
   const [row] = await db
     .select({
       forDate: readings.forDate,
@@ -27,7 +32,7 @@ async function ownReading(id: string) {
     })
     .from(readings)
     .leftJoin(curriculumItems, eq(curriculumItems.id, readings.curriculumItemId))
-    .where(and(eq(readings.id, readingId), eq(readings.profileId, profile.id)))
+    .where(and(eq(readings.id, readingId), eq(readings.profileId, profileId)))
     .limit(1);
   return row ?? null;
 }
@@ -48,7 +53,27 @@ export async function GET(req: NextRequest) {
   }
   const chat = await readChat(id);
   if (!chat) return NextResponse.json({ error: "unavailable" }, { status: 503 });
-  return NextResponse.json(publicChat(await syncChat(chat)));
+  const synced = await syncChat(chat);
+  await markChatNoticesRead(id).catch(() => {});
+  return NextResponse.json(publicChat(synced));
+}
+
+// 채팅창을 보고 있으면 그 대화의 답 알림은 읽은 것 — 종의 숫자와 아이콘 숫자를 내린다.
+async function markChatNoticesRead(id: string) {
+  const profile = await requireProfile();
+  const done = await db
+    .update(appNotifications)
+    .set({ readAt: new Date() })
+    .where(
+      and(
+        eq(appNotifications.profileId, profile.id),
+        eq(appNotifications.kind, "chat"),
+        isNull(appNotifications.readAt),
+        like(appNotifications.url, `/?chat=${encodeURIComponent(id)}#%`),
+      ),
+    )
+    .returning({ id: appNotifications.id });
+  if (done.length) await syncBadge(profile.id);
 }
 
 export async function POST(req: NextRequest) {
